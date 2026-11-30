@@ -15,7 +15,7 @@ test("query help is available through the published CLI without diagnostics", ()
   const result = runDdd(["query", "--help"]);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Syntax: ddduck query/);
+  assert.match(result.stdout, /Usage: ddduck query/);
   assert.equal(result.stdout.match(/ddduck query <node\|neighbors\|impact\|anchors\|spec\|context>/g).length, 1);
   assert.equal(result.stderr, "");
 });

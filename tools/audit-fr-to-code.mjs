@@ -15,7 +15,13 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 import { verifyFrToCodeAudit } from "./lib/fr-to-code-audit.mjs";
-import { CliUsageError, parseCommandArgs, renderHelp, writeCliError } from "../scripts/lib/cli-contract.mjs";
+import {
+  CliUsageError,
+  isHelpRequest,
+  parseCommandArgs,
+  renderHelp,
+  writeCliError,
+} from "../scripts/lib/cli-contract.mjs";
 
 /**
  * Parse arguments, verify the audit record against its pinned sources, and
@@ -25,7 +31,7 @@ import { CliUsageError, parseCommandArgs, renderHelp, writeCliError } from "../s
  * @returns {void}
  */
 export function runFrToCodeAudit(args, { stdout = process.stdout } = {}) {
-  if (args.length === 1 && args[0] === "--help") {
+  if (args.length === 1 && isHelpRequest(args)) {
     stdout.write(renderHelp("audit-fr-to-code"));
     return;
   }

@@ -209,7 +209,7 @@ test("update help is available without npm or product state and rejects unknown 
     env: { ...process.env, PATH: "" },
   });
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /Syntax: ddduck update/);
+  assert.match(help.stdout, /Usage: ddduck update/);
   assert.match(help.stdout, /--yes/);
   const invalid = spawnSync(process.execPath, [cli, "update", "--force"], { encoding: "utf8" });
   assert.equal(invalid.status, 1);

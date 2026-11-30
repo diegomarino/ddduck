@@ -31,7 +31,107 @@ test("renders top-level help without diagnostics", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage: ddduck/);
   assert.match(result.stdout, /--version/, "the command overview must list the version flag");
+  for (const command of [
+    "init",
+    "check",
+    "generate",
+    "query",
+    "diff",
+    "install",
+    "update",
+    "create",
+    "move",
+    "split",
+    "retire",
+  ]) {
+    assert.match(result.stdout, new RegExp(`^  ${command} `, "m"), `the overview must describe ${command}`);
+  }
+  for (const command of ["export archify", "doctor archify"]) {
+    assert.match(result.stdout, new RegExp(`^  ${command} `, "m"), `the overview must describe ${command}`);
+  }
   assert.equal(result.stderr, "");
+});
+
+test("a bare ddduck and -h print the same overview as --help", () => {
+  const overview = runDdd(["--help"]).stdout;
+  for (const args of [[], ["-h"]]) {
+    const result = runDdd(args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, overview);
+    assert.equal(result.stderr, "");
+  }
+});
+
+test("-h is an alias for --help after a command or subject", () => {
+  for (const args of [["check"], ["create", "domain"], ["query", "impact"], ["--version"]]) {
+    const result = runDdd([...args, "-h"]);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, runDdd([...args, "--help"]).stdout);
+  }
+});
+
+test("-h passed as an option value is the value, not a help request", () => {
+  const destination = mkdtempSync(path.join(tmpdir(), "ddduck-dash-h-"));
+  try {
+    const product = path.join(destination, "ddd");
+    const result = runDdd(["init", product, "--name", "-h", "--id", "model:dash-h", "--yes", "--json"], destination);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /Usage:/);
+    assert.match(readFileSync(path.join(product, "product.yaml"), "utf8"), /name: ['"]?-h['"]?/);
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
+});
+
+test("subject help finds the subject after leading options", () => {
+  for (const [args, focused] of [
+    [["install", "--repo", root, "archify", "--help"], "Usage: ddduck install archify"],
+    [["query", "--root", root, "impact", "-h"], "Usage: ddduck query impact"],
+    [["create", "--json", "domain", "--help"], "Usage: ddduck create domain"],
+  ]) {
+    const result = runDdd(args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    assert.ok(result.stdout.startsWith(focused), `${args.join(" ")} printed:\n${result.stdout}`);
+  }
+});
+
+test("-h after a boolean option is still a help request", () => {
+  const result = runDdd(["check", "--source-only", "-h"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Usage: ddduck check/);
+});
+
+test("every help page fits in 80 columns", () => {
+  const pages = [
+    ["--help"],
+    ...[
+      "init",
+      "check",
+      "generate",
+      "query",
+      "diff",
+      "install",
+      "export",
+      "doctor",
+      "update",
+      "create",
+      "move",
+      "split",
+      "retire",
+      "--version",
+    ].map((command) => [command, "--help"]),
+    ...["domain", "concept", "use-case", "guarantee"].map((kind) => ["create", kind, "--help"]),
+    ...["node", "neighbors", "impact", "anchors", "spec", "context"].map((operation) => ["query", operation, "--help"]),
+    ...["skill", "archify"].map((subject) => ["install", subject, "--help"]),
+  ];
+  for (const args of pages) {
+    const result = runDdd(args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    for (const line of result.stdout.split("\n")) {
+      assert.ok(line.length <= 80, `${args.join(" ")} has a line over 80 columns: ${line}`);
+      assert.equal(line, line.trimEnd(), `${args.join(" ")} has trailing whitespace`);
+    }
+  }
 });
 
 test("reports the package version through both version flags", () => {
@@ -95,7 +195,7 @@ test("every built-in command help documents its complete operational contract", 
 
     assert.equal(result.status, 0, `${command}: ${result.stderr}`);
     assert.equal(result.stderr, "");
-    for (const label of ["Syntax:", "Defaults:", "Writes:", "Success output:", "Exit status:", "JSON:"]) {
+    for (const label of ["Usage:", "Writes:", "Output:", "JSON:", "Exit status:"]) {
       assert.match(result.stdout, new RegExp(`^${label}`, "m"), `${command} help is missing ${label}`);
     }
     assert.match(result.stdout, /--json|JSON: unavailable/, `${command} help must state its --json contract`);
@@ -111,7 +211,7 @@ test("subcommand help requests print command help instead of failing", () => {
   const result = runDdd(["query", "node", "--help"]);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Syntax: ddduck query/);
+  assert.match(result.stdout, /Usage: ddduck query node --id/);
   assert.equal(result.stderr, "");
 });
 
@@ -119,23 +219,23 @@ test("create help shows only the selected subject syntax and a runnable example"
   for (const subject of ["domain", "concept", "use-case", "guarantee"]) {
     const result = runDdd(["create", subject, "--help"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, new RegExp(`Syntax: ddduck create ${subject} `));
-    assert.match(result.stdout, new RegExp(`Example: ddduck create ${subject} `));
+    assert.match(result.stdout, new RegExp(`Usage: ddduck create ${subject} `));
+    assert.match(result.stdout, new RegExp(`Example:\\n  ddduck create ${subject} `));
     for (const other of ["domain", "concept", "use-case", "guarantee"].filter((value) => value !== subject)) {
-      assert.doesNotMatch(result.stdout, new RegExp(`Syntax: ddduck create ${other} `));
+      assert.doesNotMatch(result.stdout, new RegExp(`ddduck create ${other} `));
     }
   }
 });
 
 test("query subject help narrows the operation while preserving its JSON contract", () => {
   for (const [subject, syntax] of [
-    ["node", /Syntax: ddduck query node --id/],
-    ["spec", /Syntax: ddduck query spec \[--id <model-id>\]/],
+    ["node", /Usage: ddduck query node --id/],
+    ["spec", /Usage: ddduck query spec \[--id <model-id>\]/],
   ]) {
     const result = runDdd(["query", subject, "--help"]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, syntax);
-    assert.match(result.stdout, new RegExp(`Example: ddduck query ${subject}`));
+    assert.match(result.stdout, new RegExp(`Example:\\n  ddduck query ${subject}`));
     assert.match(result.stdout, /output is always JSON/);
   }
 });

@@ -46,7 +46,14 @@ import { findRepositoryRoot, loadDdduckConfig, writeInitConfigIfAbsent } from ".
 import { delegateSkillInstall } from "./lib/skill-delegation.mjs";
 import { updateCli } from "./lib/update-cli.mjs";
 import { runQuery } from "./query-model.mjs";
-import { CliUsageError, parseCommandArgs, renderHelp, writeCliError } from "./lib/cli-contract.mjs";
+import {
+  CliUsageError,
+  helpSubject,
+  isHelpRequest,
+  parseCommandArgs,
+  renderHelp,
+  writeCliError,
+} from "./lib/cli-contract.mjs";
 import { buildAuthoringPlan } from "./lib/product-authoring.mjs";
 import { parseYamlMapping } from "./lib/product-layout.mjs";
 import { compareProductRoots, renderProductDiff } from "./lib/product-diff.mjs";
@@ -84,7 +91,8 @@ try {
  * @returns {Promise<void>}
  */
 async function run(args) {
-  if (args.length === 1 && args[0] === "--help") {
+  // A bare `ddduck` is a request for orientation, not an error.
+  if (args.length === 0 || (args.length === 1 && isHelpRequest(args))) {
     process.stdout.write(renderHelp());
     return;
   }
@@ -95,8 +103,8 @@ async function run(args) {
   if (!command || !topLevelCommands.includes(command)) {
     throw new CliUsageError(`Unknown command ${command ?? "(missing)"}`);
   }
-  if (commandArgs.includes("--help")) {
-    process.stdout.write(renderHelp(command, commandArgs[0]));
+  if (isHelpRequest(commandArgs)) {
+    process.stdout.write(renderHelp(command, helpSubject(commandArgs)));
     return;
   }
   if (command === "--version") {
