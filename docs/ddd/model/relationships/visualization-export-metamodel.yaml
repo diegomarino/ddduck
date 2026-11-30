@@ -5,7 +5,7 @@ model: model:ddduck
 from: domain:visualization-export
 to: domain:metamodel
 relationshipType: reads
-mode: generated-export
+mode: derived-output
 description: Visualization Export reads canonical model topology and emits
   derived graph artifacts such as ContextFlow project JSON.
 ownedBy: domain:visualization-export

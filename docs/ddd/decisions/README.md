@@ -12,6 +12,9 @@ Imported evidence is intentionally not part of the canonical project structure. 
   does not yet read or validate.
 - Use the body for the human rationale.
 - Mark reversals through `supersedes` and `supersededBy`; do not delete historical decisions.
+- Mark a partial change to an accepted decision through `amends` on the amending ADR and
+  `amendedBy` on the amended one, listing ADR IDs; leave the amended body as decided instead
+  of adding inline editorial notes.
 - Link to model nodes by ID once those nodes exist.
 
 ## Current Decisions

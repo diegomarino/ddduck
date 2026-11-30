@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildModelOverview } from "./generate-docs.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
+import { standaloneOptionValue } from "./lib/cli-contract.mjs";
 
 const outputPath = path.join("generated", "docs", "model-overview.md");
 
@@ -61,7 +62,7 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--root") {
-      parsed.root = args[index + 1];
+      parsed.root = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }

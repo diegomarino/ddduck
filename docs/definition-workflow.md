@@ -80,12 +80,11 @@ ddduck query node --id <relationship-id> --root <root> --json
 ddduck query context --id <id> --root <root> --json
 ```
 
-Impact follows reverse owns/requires/preserves/establishes/uses/guarantees edges, so impact
-on a Guarantee also lists the relationships that cite it; add `--include-relationships` to
-also walk explicit relationships backwards.
-Neighbors exposes direct incoming/outgoing edges, including explicit relationships. Read
+What impact and neighbors traverse is defined in the [CLI reference](cli.md#queries). Read
 the relationship record for its type, description, constraints, and guarantees when needed. These are
 review candidates requiring judgment; an empty result does not establish absence of risk.
+Every field named here is defined in the
+[query response contract](cli.md#query-response-contract).
 To select explicit relationships, filter both edge lists by `edge.kind === 'relationship'`
 and deduplicate by `edge.id`; a self-relationship appears in both lists. If the changed ID
 is itself a Relationship, query its record and inspect its `from` and `to` endpoints:

@@ -5,7 +5,7 @@ model: model:ddduck
 from: domain:tooling-runtime
 to: domain:traceability
 relationshipType: executes
-mode: checker-runtime
+mode: verification
 description: Tooling Runtime executes traceability checks and reports validation
   results for the canonical model.
 ownedBy: domain:tooling-runtime

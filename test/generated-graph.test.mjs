@@ -61,7 +61,7 @@ test("generated graph JSON includes metadata, nodes, ownership edges, and relati
         edge.to === "domain:metamodel" &&
         edge.kind === "relationship" &&
         edge.relationshipType === "validates" &&
-        edge.mode === "graph-read",
+        edge.mode === "verification",
     ),
   );
 });

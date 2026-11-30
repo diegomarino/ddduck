@@ -25,7 +25,7 @@ Read each selected reference completely before acting. All references are one le
 - Before the first ddduck command, read [executable resolution](references/executable-resolution.md).
 - For every bootstrap, audit, or reconciliation, read [modeling and evidence](references/modeling-and-evidence.md).
 - When comparing revisions, reviewing moves/removals, or selecting affected context, read [reviewing changes](references/reviewing-changes.md). Start with `ddduck diff --base <before-root> --root <after-root> --json` when two valid roots exist.
-- Before proposing or applying canonical changes, read [authoring and verification](references/authoring-and-verification.md). Use `ddduck create domain`, `ddduck create concept`, and `ddduck create use-case` for the kinds they support.
+- Before proposing or applying canonical changes, read [authoring and verification](references/authoring-and-verification.md). Use `ddduck create domain`, `ddduck create concept`, `ddduck create use-case`, `ddduck create relationship`, and `ddduck create interface` for the kinds they support.
 
 ## Workflow
 

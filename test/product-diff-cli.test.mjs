@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -61,6 +61,7 @@ test("diff CLI preserves busy and interrupted roots and emits actionable diagnos
   assert.equal(busy.stdout, "");
   assert.deepEqual(bytes(beforeRoot), held);
   writeFileSync(lock, "interrupted");
+  utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   const interrupted = bytes(beforeRoot);
   const result = run(["--base", beforeRoot, "--root", afterRoot, "--json"]);
   assert.equal(result.status, 1);

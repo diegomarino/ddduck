@@ -402,9 +402,10 @@ if(initial==='complete-without-guarantees'){
     path.join(output, "manifest.json"),
     JSON.stringify(
       {
-        source: path.resolve(source),
+        // Relative to the atlas directory, never absolute: a published atlas
+        // must not reveal the host's directory layout or user name.
+        source: path.relative(path.resolve(output), path.resolve(source)).split(path.sep).join("/"),
         sourceSha256: createHash("sha256").update(bytes).digest("hex"),
-        archifyRoot: root,
         renderer: "custom DDD SVG adapter with Graphviz placement and Archify viewer",
         views: records,
       },

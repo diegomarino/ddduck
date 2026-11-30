@@ -19,17 +19,21 @@ export function updateCli({ frameworkRoot, assumeYes = false }) {
   const installedRoot = path.join(globalRoot, "ddduck");
   try {
     if (lstatSync(installedRoot).isSymbolicLink()) {
-      throw new CliUsageError("This ddduck is an npm-linked checkout; update its source with Git");
+      throw new CliUsageError("This ddduck is an npm-linked checkout; update its source with Git", {
+        nextAction: `Update the checkout at ${realpathSync(installedRoot)} with git pull and npm install; ddduck update only updates an npm global installation.`,
+      });
     }
     if (realpathSync(installedRoot) !== realpathSync(frameworkRoot)) {
       throw new CliUsageError(
         "This executable is not the npm global installation; update its checkout or project dependency with its package manager",
+        { nextAction: notGlobalNextAction(frameworkRoot) },
       );
     }
   } catch (error) {
     if (error.code === "ENOENT")
       throw new CliUsageError(
         "This executable is not an npm global installation; update its checkout or project dependency with its package manager",
+        { nextAction: notGlobalNextAction(frameworkRoot) },
       );
     throw error;
   }
@@ -115,4 +119,10 @@ function releaseParts(version) {
   if (!parts.every(Number.isSafeInteger))
     throw new CliUsageError("Release version components exceed the supported numeric range");
   return parts;
+}
+
+// The remedy when the running ddduck is a checkout or a project dependency:
+// that copy is updated where it lives, not by `ddduck update`.
+function notGlobalNextAction(frameworkRoot) {
+  return `Update the ddduck at ${frameworkRoot} with the tool that installed it (git pull for a checkout, npm install ddduck@latest in its project), or install the global CLI with npm install -g ddduck.`;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,10 +38,26 @@ test("canonical product check reports details with verbose output", () => {
   const result = runChecker(frameworkProductRoot, ["--verbose"]);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /nodes=47/);
-  assert.match(result.stdout, /decisions=9/);
-  assert.match(result.stdout, /policies=3/);
-  assert.match(result.stdout, /ok/);
+  // The summary counts what was loaded: product.yaml plus every model/<kind>/*.yaml file, and
+  // every ADR file. Counting them here keeps self-model additions from failing this test.
+  const modelDirectory = path.join(frameworkProductRoot, "model");
+  const nodeFiles =
+    1 +
+    readdirSync(modelDirectory, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .reduce(
+        (count, kind) =>
+          count + readdirSync(path.join(modelDirectory, kind)).filter((file) => file.endsWith(".yaml")).length,
+        0,
+      );
+  const decisionFiles = readdirSync(path.join(frameworkProductRoot, "decisions")).filter((file) =>
+    /^ADR-[0-9]{3}-.*\.md$/.test(file),
+  ).length;
+  assert.match(
+    result.stdout,
+    new RegExp(`^nodes=${nodeFiles} decisions=${decisionFiles} refs=[0-9]+ policies=3 ok\\n$`),
+  );
 });
 
 test("documentation reference validation can include repository-level Markdown", () => {
@@ -143,6 +159,31 @@ function runChecker(checkRoot, extraArgs = []) {
     encoding: "utf8",
   });
 }
+
+test("schema const errors name the supported and the found value", () => {
+  assert.equal(
+    schemaErrorMessage({
+      keyword: "const",
+      message: "must be equal to constant",
+      params: { allowedValue: "1" },
+      data: "2",
+    }),
+    'must be equal to constant "1" (found "2")',
+  );
+  assert.equal(
+    schemaErrorMessage({ keyword: "const", message: "must be equal to constant", params: { allowedValue: "1" } }),
+    'must be equal to constant "1"',
+  );
+});
+
+test("a schemaVersion mismatch names the supported value and the upgrade path", () => {
+  const mismatch =
+    'product.yaml: schema validation failed at /schemaVersion: must be equal to constant "1" (found "2")';
+  assert.match(
+    validationFailureError("ddd", [mismatch]).nextAction,
+    /^Set schemaVersion to "1" \(a quoted string\) in product\.yaml; .*upgrade ddduck \(installed: [^)]+\) and retry\.$/,
+  );
+});
 
 test("unknown-field next action yields to retention blockers it cannot unblock", () => {
   const unknown =

@@ -1,10 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import {
   buildSkillsAddCommand,
   delegateSkillInstall,
   renderSkillsAddCommand,
+  skillsPackageSpecifier,
+  skillsPackageVersion,
 } from "../scripts/lib/skill-delegation.mjs";
+import { renderHelp } from "../scripts/lib/cli-help.mjs";
+
+test("the delegated CLI is pinned to one exact version, and every copy of the specifier is that constant", () => {
+  // A range (skills@^1.7.0) lets any later release run as the consumer user:
+  // npx fetches it at run time with no lockfile or integrity. Exact only.
+  assert.match(skillsPackageVersion, /^\d+\.\d+\.\d+$/, "skillsPackageVersion must be an exact semver, not a range");
+  assert.equal(skillsPackageSpecifier, `skills@${skillsPackageVersion}`);
+
+  const specifierPattern = /skills@[~^]?\d+\.\d+\.\d+/g;
+  for (const file of ["README.md", "docs/cli.md"]) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const found = source.match(specifierPattern) ?? [];
+    assert.ok(found.length > 0, `${file} must document the delegated specifier`);
+    assert.deepEqual(
+      found,
+      found.map(() => skillsPackageSpecifier),
+      `${file} must spell the specifier exactly as skillsPackageSpecifier`,
+    );
+  }
+  const help = renderHelp("install", "skill");
+  assert.match(
+    help,
+    new RegExp(`--package=${escapeRegExp(skillsPackageSpecifier)}`),
+    "help is rendered from the constant",
+  );
+  assert.deepEqual(help.match(specifierPattern), [skillsPackageSpecifier]);
+});
 
 test("the delegated argv is pinned exactly: every bundled skill, project scope, registry resolution", () => {
   const { command, args } = buildSkillsAddCommand("/packages/ddduck/skills");
@@ -16,7 +47,7 @@ test("the delegated argv is pinned exactly: every bundled skill, project scope, 
   // command word as a second package specifier.
   assert.deepEqual(args, [
     "--yes",
-    "--package=skills@^1.7.0",
+    `--package=${skillsPackageSpecifier}`,
     "--",
     "skills",
     "add",
@@ -34,7 +65,7 @@ test("the printed command is the executed command, shell-quoted for copy-paste",
 
   assert.equal(
     renderSkillsAddCommand("/with space/skills"),
-    `npx --yes '--package=skills@^1.7.0' -- skills add '/with space/skills' --skill '*' -y`,
+    `npx --yes '--package=${skillsPackageSpecifier}' -- skills add '/with space/skills' --skill '*' -y`,
   );
   assert.equal(
     args[args.indexOf("add") + 1],
@@ -67,6 +98,10 @@ test("confirmation runs the printed command in the repository and reports succes
   assert.equal(calls[0].options.stdio, "inherit");
   // What the prompt shows must be what the child runs, --package included.
   assert.match(stdout.text, new RegExp(`^${escapeRegExp(renderSkillsAddCommand("/packages/ddduck/skills"))}$`, "m"));
+  // The resolved version is stated before the prompt, so the person confirming knows what will run.
+  const versionLine = stdout.text.indexOf(`skills CLI version: ${skillsPackageVersion}`);
+  assert.notEqual(versionLine, -1, "the pinned version must be printed before confirmation");
+  assert.ok(versionLine < stdout.text.indexOf("[y/n]"), "the version line must precede the prompt");
   assert.match(stdout.text, /\[y\/n\]/);
 });
 

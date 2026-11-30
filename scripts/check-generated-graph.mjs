@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildModelGraphOutputs, jsonOutputPath, ndjsonOutputPath } from "./generate-graph.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
+import { standaloneOptionValue } from "./lib/cli-contract.mjs";
 
 // The message states the fact only, so callers that add their own next-action
 // line never state the remedy twice; `remedy` carries the regenerate hint for
@@ -59,7 +60,7 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--root") {
-      parsed.root = args[index + 1];
+      parsed.root = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }

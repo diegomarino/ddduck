@@ -64,6 +64,22 @@ test("graphToDot wraps each domain and its owned nodes in a cluster", () => {
   assert.ok(dot.indexOf('"model:m" [') < clusterStart, "model should be emitted before any cluster (top level)");
 });
 
+test("graphToDot keeps domains whose ids sanitize alike in distinct clusters", () => {
+  // Sanitizing maps both ids to cluster_domain_a_b; DOT would merge them into one box.
+  const graph = {
+    nodes: [
+      { id: "domain:a-b", kind: "Domain", name: "A dash B" },
+      { id: "domain:a--b", kind: "Domain", name: "A dash dash B" },
+      { id: "concept:x", kind: "Concept", name: "X", ownerDomain: "domain:a-b" },
+      { id: "concept:y", kind: "Concept", name: "Y", ownerDomain: "domain:a--b" },
+    ],
+    edges: [],
+  };
+  const names = [...graphToDot(graph).matchAll(/subgraph (cluster_\w+) \{/g)].map((match) => match[1]);
+  assert.equal(new Set(names).size, names.length, `cluster names must be distinct: ${names.join(", ")}`);
+  assert.ok(names.includes("cluster_domain_a_b") && names.includes("cluster_domain_a_b_2"));
+});
+
 test("graphToDot omits clusters when clusters:false (flat graph)", () => {
   const graph = {
     nodes: [{ id: "domain:members", kind: "Domain", name: "Members" }],

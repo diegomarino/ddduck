@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -106,6 +116,23 @@ test("init rejects unusable inferred identity before creating directories", (t) 
   assert.equal(existsSync(path.join(root, "nested")), false);
 });
 
+test("init . fills the current directory in place instead of replacing it", (t) => {
+  const root = repository(t);
+  const work = path.join(root, "work");
+  mkdirSync(work);
+  const before = statSync(work).ino;
+  const result = run(work, ["--yes", ".", "--id", "model:solo"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(statSync(work).ino, before);
+  assert.equal(parse(readFileSync(path.join(work, "product.yaml"), "utf8")).id, "model:solo");
+  assert.deepEqual(
+    readdirSync(root).filter((entry) => entry.startsWith(".ddduck-init-stage-")),
+    [],
+  );
+  const followUp = spawnSync(process.execPath, [cli, "check"], { cwd: work, encoding: "utf8" });
+  assert.equal(followUp.status, 0, followUp.stderr);
+});
+
 test("init --yes preserves occupied destinations and rejects --force", (t) => {
   const root = repository(t);
   mkdirSync(path.join(root, "ddd"));
@@ -128,7 +155,7 @@ test("interactive init pre-fills editable answers and derives ID from the edited
   const answers = [
     ["Product name: ", "My App", "\x15Reading Room\r"],
     ["Model ID: ", "model:reading-room", "\r"],
-    ["Product directory: ", "ddd", "\x15specs\r"],
+    ["Product root: ", "ddd", "\x15specs\r"],
   ];
   let next = 0;
   output.on("data", (chunk) => {
@@ -147,6 +174,59 @@ test("interactive init pre-fills editable answers and derives ID from the edited
   assert.equal(result.destination, path.join(root, "specs"));
   assert.equal(next, 3);
   assert.equal(existsSync(path.join(root, "specs")), false);
+});
+
+test("init --yes names the config file that selected an occupied destination", (t) => {
+  const root = repository(t);
+  mkdirSync(path.join(root, "ddd"));
+  writeFileSync(path.join(root, "ddd", "keep.txt"), "keep\n");
+  writeFileSync(path.join(root, "ddduck.config.json"), JSON.stringify({ schemaVersion: "1", productRoot: "ddd" }));
+  const result = run(root, ["--yes"]);
+  assert.equal(result.status, 1);
+  const configPath = path.join(realpathSync(root), "ddduck.config.json");
+  assert.ok(result.stderr.includes(`(selected by productRoot "ddd" in ${configPath})`), result.stderr);
+  assert.match(
+    result.stderr,
+    /Next: Pass another destination \(ddduck init <empty-directory>\), or change productRoot in /,
+  );
+
+  rmSync(path.join(root, "ddduck.config.json"));
+  const fallback = run(root, ["--yes"]);
+  assert.equal(fallback.status, 1);
+  assert.match(
+    fallback.stderr,
+    /\(the default ddd\/ destination under the current directory\)\. Next: Pass an empty or new destination/,
+  );
+});
+
+test("interactive init flags an occupied directory answer and asks again", async (t) => {
+  const root = repository(t);
+  mkdirSync(path.join(root, "ddd"));
+  writeFileSync(path.join(root, "ddd", "keep.txt"), "keep\n");
+  mkdirSync(path.join(root, "busy"));
+  writeFileSync(path.join(root, "busy", "keep.txt"), "keep\n");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  input.isTTY = output.isTTY = true;
+  let transcript = "";
+  const keys = ["\r", "\r", "\x15busy\r", "\x15specs\r"];
+  let prompts = 0;
+  output.on("data", (chunk) => {
+    transcript += chunk.toString();
+    const seen = transcript.split(/(?:Product name|Model ID|Product root): /).length - 1;
+    while (prompts < seen && prompts < keys.length) {
+      const next = keys[prompts++];
+      setImmediate(() => input.write(next));
+    }
+  });
+  const result = await resolveInitInput([], { cwd: root, input, output });
+  assert.equal(result.destination, path.join(root, "specs"));
+  assert.equal(prompts, 4);
+  assert.ok(
+    transcript.includes(`Product root ${path.join(root, "ddd")} is not empty (the default ddd/ destination`),
+    transcript,
+  );
+  assert.ok(transcript.includes(`Product root ${path.join(root, "busy")} is not empty;`), transcript);
 });
 
 test("interactive init skips explicitly supplied answers", async (t) => {

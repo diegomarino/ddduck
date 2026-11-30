@@ -31,10 +31,13 @@
     "schemas/",
     "policies/",
     "skills/",
+    "docs/archify.md",
     "docs/architecture.md",
     "docs/definition-workflow.md",
     "docs/templates/change-brief.md",
+    "docs/templates/decision-record.md",
     "docs/getting-started.md",
+    "docs/troubleshooting.md",
     "docs/model.md",
     "docs/model-reference.md",
     "docs/cli.md"

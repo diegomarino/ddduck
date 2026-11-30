@@ -10,9 +10,11 @@ This directory contains the canonical ddduck product model.
 - `domains/` - ownership boundaries inside a model.
 - `concepts/` - named concepts owned by domains.
 - `relationships/` - typed edges between model nodes.
-- `../../../examples/` - validated example models that illustrate the format without defining framework policy.
+- `use-cases/` - goals with their guarantee preconditions and outcomes.
+- `guarantees/` - invariants and acceptance criteria with lifecycle state.
 
-The root `product.yaml`, node directories under `model/`, decisions, and derived output form the
+Validated example models that illustrate the format without defining framework policy live in
+`../../../examples/`. The root `product.yaml`, node directories under `model/`, decisions, and derived output form the
 canonical layout. See `../../../examples/reminders/ddd/` for a validated example.
 
 ## Validation

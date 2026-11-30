@@ -371,6 +371,102 @@ test("product rejects Relationship and UseCase node files missing from the model
   assert.match(result.stderr, /model does not list node: use-case:create-reminder in useCases/);
 });
 
+test("product rejects a Domain file missing from the model listing", () => {
+  const root = writeProduct({ guaranteeStatus: "active" });
+  addDomain(root, "billing", { concepts: ["concept:invoice"] });
+  addConcept(root, "invoice", "domain:billing");
+
+  const result = runChecker(root);
+
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /model\/domains\/billing\.yaml: model does not list node: domain:billing in domains/);
+});
+
+test("product resolves excludedConcepts to concepts owned by another domain", () => {
+  const withExclusion = (excluded) => {
+    const root = writeProduct({ guaranteeStatus: "active" });
+    listDomain(root, "billing");
+    addDomain(root, "billing", { concepts: ["concept:invoice"] });
+    addConcept(root, "invoice", "domain:billing");
+    addConcept(root, "member", "domain:members");
+    const domainPath = path.join(root, "model", "domains", "members.yaml");
+    writeFileSync(
+      domainPath,
+      `${readFileSync(domainPath, "utf8")}\nconcepts:\n  - concept:member\nexcludedConcepts:\n${excluded.map((id) => `  - ${id}`).join("\n")}\n`,
+    );
+    return runChecker(root);
+  };
+
+  const valid = withExclusion(["concept:invoice"]);
+  assert.equal(valid.status, 0, valid.stderr);
+
+  const dangling = withExclusion(["concept:does-not-exist"]);
+  assert.notEqual(dangling.status, 0, dangling.stdout);
+  assert.match(
+    dangling.stderr,
+    /model\/domains\/members\.yaml: missing reference concept:does-not-exist in excludedConcepts/,
+  );
+
+  const ownedHere = withExclusion(["concept:member"]);
+  assert.notEqual(ownedHere.status, 0, ownedHere.stdout);
+  assert.match(
+    ownedHere.stderr,
+    /excluded concept concept:member must be owned by another domain, but its ownerDomain is domain:members/,
+  );
+});
+
+test("product reports node directory entries that are not loaded", () => {
+  const root = writeProduct({ guaranteeStatus: "active" });
+  addConcept(root, "member", "domain:members");
+  const domainPath = path.join(root, "model", "domains", "members.yaml");
+  writeFileSync(domainPath, `${readFileSync(domainPath, "utf8")}\nconcepts:\n  - concept:member\n`);
+  assert.equal(runChecker(root).status, 0, "fixture is valid before the stray entries are added");
+  const conceptsDirectory = path.join(root, "model", "concepts");
+  writeFileSync(
+    path.join(conceptsDirectory, "extra.yml"),
+    readFileSync(path.join(conceptsDirectory, "member.yaml"), "utf8"),
+  );
+  mkdirSync(path.join(conceptsDirectory, "nested"));
+  writeFileSync(path.join(conceptsDirectory, ".gitkeep"), "");
+
+  const result = runChecker(root);
+
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /model\/concepts\/extra\.yml: unexpected file in model\/concepts, not loaded/);
+  assert.match(result.stderr, /model\/concepts\/nested: unexpected directory in model\/concepts, not loaded/);
+  assert.doesNotMatch(result.stderr, /\.gitkeep/);
+});
+
+test("product rejects successors on a guarantee that is not split", () => {
+  for (const [status, lifecycleDecision] of [
+    ["retired", "ADR-001"],
+    ["active", undefined],
+  ]) {
+    const root = writeProduct({ guaranteeStatus: status, lifecycleDecision });
+    const guaranteePath = path.join(root, "model", "guarantees", "members-inv-01.yaml");
+    writeFileSync(guaranteePath, `${readFileSync(guaranteePath, "utf8")}\nsuccessors:\n  - MEMBERS-INV-02\n`);
+
+    const result = runChecker(root);
+
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(
+      result.stderr,
+      new RegExp(`members-inv-01\\.yaml: successors are only allowed on a split guarantee \\(status is ${status}\\)`),
+    );
+  }
+});
+
+test("product base comparison lets contradictory successors leave a retired guarantee", () => {
+  const base = writeProduct({ guaranteeStatus: "retired", lifecycleDecision: "ADR-001" });
+  const baseGuarantee = path.join(base, "model", "guarantees", "members-inv-01.yaml");
+  writeFileSync(baseGuarantee, `${readFileSync(baseGuarantee, "utf8")}\nsuccessors:\n  - MEMBERS-INV-02\n`);
+  const current = writeProduct({ guaranteeStatus: "retired", lifecycleDecision: "ADR-001" });
+
+  const result = runChecker(current, ["--base", base]);
+
+  assert.doesNotMatch(result.stderr, /closed guarantee must keep successors/);
+});
+
 test("product base comparison rejects a deleted historical guarantee", () => {
   const base = writeProduct({ guaranteeStatus: "active" });
   const current = writeProduct({ guaranteeStatus: "active" });
@@ -609,6 +705,46 @@ function writeProduct({ guaranteeStatus, lifecycleDecision }) {
     ].join("\n"),
   );
   return root;
+}
+
+function listDomain(root, slug) {
+  const productPath = path.join(root, "product.yaml");
+  writeFileSync(
+    productPath,
+    readFileSync(productPath, "utf8").replace("  - domain:members", `  - domain:members\n  - domain:${slug}`),
+  );
+}
+
+function addDomain(root, slug, { concepts = [] } = {}) {
+  writeFileSync(
+    path.join(root, "model", "domains", `${slug}.yaml`),
+    [
+      'schemaVersion: "1"',
+      "kind: Domain",
+      `id: domain:${slug}`,
+      "model: model:reminders",
+      `name: ${slug}`,
+      `purpose: Own ${slug}.`,
+      "concepts:",
+      ...concepts.map((id) => `  - ${id}`),
+    ].join("\n"),
+  );
+}
+
+function addConcept(root, slug, ownerDomain) {
+  mkdirSync(path.join(root, "model", "concepts"), { recursive: true });
+  writeFileSync(
+    path.join(root, "model", "concepts", `${slug}.yaml`),
+    [
+      'schemaVersion: "1"',
+      "kind: Concept",
+      `id: concept:${slug}`,
+      "model: model:reminders",
+      `ownerDomain: ${ownerDomain}`,
+      `name: ${slug}`,
+      `purpose: Represent ${slug}.`,
+    ].join("\n"),
+  );
 }
 
 function runChecker(root, extraArgs = []) {

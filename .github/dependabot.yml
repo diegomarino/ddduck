@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Keep the SHA-pinned workflow actions current: Dependabot updates the
+  # pinned commit and its version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

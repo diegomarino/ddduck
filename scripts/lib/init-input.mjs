@@ -1,8 +1,9 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { CliUsageError, parseCommandArgs } from "./cli-contract.mjs";
 import { findRepositoryRoot } from "./ddduck-config.mjs";
-import { resolveInitDestination } from "./product-root-resolver.mjs";
+import { describeInitDestination } from "./product-root-resolver.mjs";
 
 /** Resolve init answers before any filesystem mutation. */
 export async function resolveInitInput(
@@ -21,7 +22,7 @@ export async function resolveInitInput(
     }
   }
   let name = (options.name ?? options.id?.slice("model:".length) ?? path.basename(findRepositoryRoot(cwd))).trim();
-  let destination = resolveInitDestination({ cwd, explicitDestination: positionals[0] });
+  let target = describeInitDestination({ cwd, explicitDestination: positionals[0] });
   let productId;
   if (!options.yes && (!options.name || !options.id || !positionals[0])) {
     const controller = new globalThis.AbortController();
@@ -38,9 +39,18 @@ export async function resolveInitInput(
       if (!options.name) name = await ask("Product name", name);
       productId = options.id ?? (await ask("Model ID", inferredId(name)));
       if (!positionals[0]) {
-        const answer = await ask("Product directory", path.relative(cwd, destination) || ".");
-        if (!answer) throw new CliUsageError("Product directory must not be empty");
-        destination = resolveInitDestination({ cwd, explicitDestination: answer });
+        // Validate the directory answer in place: a non-empty choice (often the
+        // configured or default destination) is flagged and asked again instead
+        // of failing after every answer was given.
+        while (true) {
+          if (isNonEmptyDirectory(target.destination)) {
+            output.write(`${occupiedDestinationNote(target)}; enter an empty or new directory.\n`);
+          }
+          const answer = await ask("Product root", path.relative(cwd, target.destination) || ".");
+          if (!answer) throw new CliUsageError("Product root must not be empty");
+          target = describeInitDestination({ cwd, explicitDestination: answer });
+          if (!isNonEmptyDirectory(target.destination)) break;
+        }
       }
       controller.signal.throwIfAborted();
     } catch (error) {
@@ -58,10 +68,46 @@ export async function resolveInitInput(
   if (!name) throw new CliUsageError("Product name must not be empty; supply --name <name>");
   if (!/^model:[a-z0-9][a-z0-9-]*$/.test(productId)) {
     throw new CliUsageError(
-      `Invalid product ID ${JSON.stringify(productId)}; expected model:<lowercase-slug> (for example model:library); supply --id model:<product-id>`,
+      `Invalid Model ID ${JSON.stringify(productId)}; expected model:<lowercase-slug> (for example model:library); supply --id model:<slug>`,
     );
   }
-  return { name, productId, destination, json: options.json };
+  return { name, productId, destination: target.destination, destinationSource: target, json: options.json };
+}
+
+/**
+ * Build the refusal for a non-empty init destination: name where the
+ * directory came from (argument, repository config, or the ddd/ default) and
+ * how to choose another one.
+ * @param {{destination: string, source: string, configPath?: string, productRoot?: string}} target - Destination and its provenance.
+ * @returns {Error} Error with a tailored nextAction.
+ */
+export function occupiedDestinationError(target) {
+  const error = new Error(`Refusing to initialize non-empty directory ${target.destination}${provenance(target)}`);
+  error.nextAction =
+    target.source === "config"
+      ? `Pass another destination (ddduck init <empty-directory>), or change productRoot in ${target.configPath}, and retry.`
+      : "Pass an empty or new destination (ddduck init <empty-directory>) and retry.";
+  return error;
+}
+
+function occupiedDestinationNote(target) {
+  return `Product root ${target.destination} is not empty${provenance(target)}`;
+}
+
+function provenance(target) {
+  if (target.source === "config") {
+    return ` (selected by productRoot ${JSON.stringify(target.productRoot)} in ${target.configPath})`;
+  }
+  if (target.source === "default") return " (the default ddd/ destination under the current directory)";
+  return "";
+}
+
+function isNonEmptyDirectory(directory) {
+  try {
+    return readdirSync(directory).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function inferredId(name) {

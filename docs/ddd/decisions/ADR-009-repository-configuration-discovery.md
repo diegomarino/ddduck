@@ -8,6 +8,8 @@ deciders:
   - Claude
 supersedes: []
 supersededBy: []
+amends:
+  - ADR-002
 related:
   useCases: []
   domains:
