@@ -21,7 +21,7 @@ import {
   queryNode,
   querySpec,
 } from "./lib/product-query.mjs";
-import { CliUsageError, parseCommandArgs, renderHelp, writeCliError } from "./lib/cli-contract.mjs";
+import { CliUsageError, isHelpRequest, parseCommandArgs, renderHelp, writeCliError } from "./lib/cli-contract.mjs";
 
 /**
  * Parse and run one query invocation, writing the JSON document to stdout.
@@ -30,7 +30,7 @@ import { CliUsageError, parseCommandArgs, renderHelp, writeCliError } from "./li
  * @returns {void}
  */
 export function runQuery(args, { cwd = process.cwd(), stdout = process.stdout } = {}) {
-  if (args.includes("--help")) {
+  if (isHelpRequest(args)) {
     stdout.write(renderHelp("query", args[0]));
     return;
   }

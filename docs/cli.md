@@ -1,8 +1,9 @@
 # CLI reference
 
-`ddduck` operates on a selected product root. Run `ddduck --help`, or pass `--help` anywhere
-after a command name (including `ddduck <command> <subcommand> --help`), for the built-in usage
-lines. Option values may be written as `--option value` or `--option=value`; a value that begins
+`ddduck` operates on a selected product root. Run `ddduck` (or `ddduck --help`), or pass `--help` (alias `-h`) anywhere
+after a command name (including `ddduck <command> <subcommand> --help`), for the built-in help:
+`ddduck --help` lists every command by task, and each command page shows its usage, options, and
+what it writes, prints, emits as JSON, and exits with. Option values may be written as `--option value` or `--option=value`; a value that begins
 with `--` must use the `--option=value` form. Every command rejects unknown options, duplicate
 options, missing option values, and unexpected positional arguments. Expected failures write a
 concise diagnostic (multi-error validation reports keep one line per error) plus a safe next
@@ -105,8 +106,9 @@ note naming the validated root so an implicitly resolved (for example config-pin
 validated invisibly. Successful product mutations print one concise result line, or one JSON result
 object when `--json` is available.
 
-Command help includes minimal examples. For focused syntax, use `ddduck create domain --help`
-or `ddduck query node --help`; these keep the same operational and JSON contracts.
+Command help includes minimal examples. For one kind or operation's options, use
+`ddduck create domain --help` or `ddduck query node --help`; these keep the same operational and
+JSON contracts.
 
 ## `update`
 
