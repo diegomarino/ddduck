@@ -100,8 +100,10 @@ When no config exists, `ddduck init` writes a commented JSONC template that docu
 option: `.config/ddduck.jsonc` when the repository already has a `.config/` directory,
 otherwise `ddduck.config.jsonc`. It never creates `.ddduck/` only for configuration. `init`
 reports the write in its result (`config: <path> (created)` in text, `configPath` in
-`--json`; omitted when a config pre-existed). Without an enclosing `.git`, the file lives
-inside the new product root with `"productRoot": "."`. When a config already exists and
+`--json`; omitted when a config pre-existed). Without an enclosing `.git` or an ancestor
+config, the file lives inside the new product root with `"productRoot": "."`. Outside Git,
+`init` run from any subdirectory uses the nearest ancestor config like every other command:
+its `productRoot` is the default destination, and no second config is written. When a config already exists and
 selects a different product root, `init` prints a standard-error note that the repository
 default still selects that other root.
 

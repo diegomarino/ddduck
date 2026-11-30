@@ -80,7 +80,7 @@ export function resolveInitDestination(options = {}) {
  */
 export function describeInitDestination({ cwd = process.cwd(), explicitDestination } = {}) {
   if (explicitDestination) return { destination: path.resolve(cwd, explicitDestination), source: "argument" };
-  const repositoryRoot = findRepositoryRoot(cwd);
+  const repositoryRoot = resolveRepositoryRoot(cwd);
   const config = loadDdduckConfig(repositoryRoot);
   if (config) {
     return {
@@ -91,6 +91,18 @@ export function describeInitDestination({ cwd = process.cwd(), explicitDestinati
     };
   }
   return { destination: path.resolve(cwd, "ddd"), source: "default" };
+}
+
+/**
+ * Resolve the repository root the way rootless commands do: the nearest .git
+ * ancestor, or outside Git the nearest ancestor holding a ddduck config (else
+ * the starting directory). Init uses it so its destination and config write
+ * agree with root resolution.
+ * @param {string} [start] - Directory or file to start from (default cwd).
+ * @returns {string} Absolute repository root.
+ */
+export function resolveRepositoryRoot(start = process.cwd()) {
+  return resolveSearchBoundary(start).repositoryRoot;
 }
 
 // Inside Git the repository root bounds the upward walk. Outside Git nothing

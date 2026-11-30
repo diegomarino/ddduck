@@ -69,7 +69,8 @@ flowchart TD
 
 `init` resolves where to create a product instead: its destination argument, then the configured
 `productRoot`, then `ddd/` under the current directory. When no repository config exists, it
-writes one at the Git repository root, or inside the new product root outside Git.
+writes one at the Git repository root, or inside the new product root outside Git. Outside Git the
+nearest ancestor config counts as the repository config, exactly as in root resolution.
 
 ## Authoring and verification
 

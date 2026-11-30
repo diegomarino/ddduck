@@ -59,7 +59,7 @@ const COMMANDS = {
       "Never overwrites a non-empty destination.",
     ],
     writes:
-      "product.yaml, model/, decisions/, and generated views inside the product root; a commented repository config (.config/ddduck.jsonc when .config/ exists, else ddduck.config.jsonc) at the repository root if none exists, or inside the new product root outside Git.",
+      "product.yaml, model/, decisions/, and generated views inside the product root; a commented repository config (.config/ddduck.jsonc when .config/ exists, else ddduck.config.jsonc) at the repository root if none exists, or inside the new product root outside Git when no ancestor holds one.",
     output:
       "a summary with full paths, Model ID, config location when created, the next command, and a recommendation to install the coding-agent skill.",
     json: "--json emits the same result as one JSON object.",
