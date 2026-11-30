@@ -13,9 +13,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { skillsPackageSpecifier } from "./skill-delegation.mjs";
 
 const WIDTH = 80;
 const DOCS_URL = "https://github.com/diegomarino/ddduck/blob/main/docs/cli.md";
+const TROUBLESHOOTING_URL = "https://github.com/diegomarino/ddduck/blob/main/docs/troubleshooting.md";
 
 const ROOT_OPTION = ["--root <dir>", "Product root (default: resolved automatically)"];
 const JSON_OPTION = ["--json", "Emit one JSON object instead of text"];
@@ -44,37 +46,41 @@ const COMMANDS = {
   init: {
     brief: "Create a new product model",
     summary: "Create a new product model: product.yaml, model/, decisions/, and generated views.",
-    usage: ["ddduck init [destination] [--name <name>] [--id model:<product-id>] [--yes] [--json]"],
+    usage: ["ddduck init [product-root] [--name <name>] [--id model:<slug>] [--yes] [--json]"],
     options: [
-      ["destination", "Empty directory to create (default: config productRoot, else ./ddd)"],
+      ["product-root", "Empty directory to create (default: config productRoot, else ./ddd)"],
       ["--name <name>", "Display name (default: repository directory name, or the --id slug)"],
       ["--id model:<id>", "Root Model ID (default: model:<normalized-name>)"],
       ["--yes", "Accept defaults without prompting; required with --json or without a terminal"],
       JSON_OPTION,
     ],
     notes: [
-      "Prompts for name, Model ID, and destination; Enter accepts each value and Ctrl+C cancels without creating files. Explicit arguments skip their prompts.",
+      "Prompts for name, Model ID, and product root; Enter accepts each value and Ctrl+C cancels without creating files. Explicit arguments skip their prompts.",
       "Never overwrites a non-empty destination.",
     ],
     writes:
-      "product.yaml, model/, decisions/, and generated views inside the destination; a commented repository config (.config/ddduck.jsonc when .config/ exists, else ddduck.config.jsonc) at the repository root if none exists, or inside the new product root outside Git.",
+      "product.yaml, model/, decisions/, and generated views inside the product root; a commented repository config (.config/ddduck.jsonc when .config/ exists, else ddduck.config.jsonc) at the repository root if none exists, or inside the new product root outside Git.",
     output:
       "a summary with full paths, Model ID, config location when created, the next command, and a recommendation to install the coding-agent skill.",
     json: "--json emits the same result as one JSON object.",
     exit: [
       ["0", "created"],
-      ["1", "invalid input or non-empty destination"],
+      ["1", "invalid input or non-empty product root"],
+      ["130", "cancelled at a prompt (Ctrl+C or closed input); nothing was created"],
     ],
     examples: ["ddduck init", "ddduck init specs --name 'Reading Room' --id model:library --yes"],
   },
   check: {
     brief: "Validate the source and the generated views",
     summary: "Validate the product source and confirm the generated views are fresh.",
-    usage: ["ddduck check [--root <dir>] [--base <dir>] [--docs-root <dir> ...] [--source-only]"],
+    usage: [
+      "ddduck check [--root <dir>] [--base <dir>] [--docs-root <dir> ...] [--docs-exclude <dir> ...] [--source-only]",
+    ],
     options: [
       ROOT_OPTION,
       ["--base <dir>", "Previous product root; also check historical Guarantee retention"],
       ["--docs-root <dir>", "Scan this directory for doc references instead of the product root (repeatable)"],
+      ["--docs-exclude <dir>", "Skip this subtree in the doc-reference scan (repeatable)"],
       ["--source-only", "Skip the generated-view freshness check"],
     ],
     writes: "nothing.",
@@ -85,7 +91,11 @@ const COMMANDS = {
       ["1", "invalid source, stale views, leftover interrupted-operation state, or invalid input"],
       BUSY_EXIT,
     ],
-    examples: ["ddduck check", "ddduck check --base ../previous/ddd"],
+    examples: [
+      "ddduck check",
+      "ddduck check --base ../previous/ddd",
+      "ddduck check --docs-root . --docs-exclude examples",
+    ],
   },
   generate: {
     brief: "Regenerate the docs and graph views",
@@ -201,7 +211,9 @@ const COMMANDS = {
       skill: {
         summary: "Install the bundled coding-agent skills into a repository.",
         usage: ["ddduck install skill [--repo <dir>] [--yes]"],
-        notes: ["Runs, in --repo: npx --yes '--package=skills@^1.7.0' -- skills add <ddduck>/skills --skill '*' -y"],
+        notes: [
+          `Runs, in --repo: npx --yes '--package=${skillsPackageSpecifier}' -- skills add <ddduck>/skills --skill '*' -y`,
+        ],
         writes: "nothing directly; the delegated skills CLI owns its installation state.",
         output: "the delegated command, then its streamed output.",
         examples: ["ddduck install skill"],
@@ -279,12 +291,14 @@ const COMMANDS = {
     examples: ["ddduck update --yes"],
   },
   create: {
-    brief: "Add a domain, concept, use case, or guarantee",
-    summary: "Add a domain, concept, use case, or guarantee to the model.",
+    brief: "Add a domain, concept, guarantee, or another model node",
+    summary: "Add a domain, concept, use case, relationship, interface, or guarantee to the model.",
     usage: [
       "ddduck create domain --id domain:<slug> --name <text> --purpose <text> [options]",
       "ddduck create concept --id concept:<slug> --owner domain:<slug> --name <text> --purpose <text> [options]",
       "ddduck create use-case --file <yaml-file> [options]",
+      "ddduck create relationship --file <yaml-file> [options]",
+      "ddduck create interface --file <yaml-file> [options]",
       "ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> --owner <domain-id> --statement <text> [options]",
     ],
     subjectLabel: "Kinds",
@@ -325,18 +339,41 @@ const COMMANDS = {
         notes: ["Its model must match the product, and every referenced Guarantee and interface must already exist."],
         examples: ["ddduck create use-case --file use-case.yaml"],
       },
+      relationship: {
+        summary: "Add a Relationship from a complete canonical YAML file.",
+        usage: ["ddduck create relationship --file <yaml-file> [--root <dir>] [--json]"],
+        options: [["--file <yaml-file>", "Complete Relationship mapping (required; read-only)"]],
+        notes: [
+          "Its model must match the product, and its from, to, ownedBy, and Guarantee references must already exist; it is added to the Model's relationships list. Fields: docs/model-reference.md.",
+        ],
+        examples: ["ddduck create relationship --file relationship.yaml"],
+      },
+      interface: {
+        summary: "Add a DomainInterface from a complete canonical YAML file.",
+        usage: ["ddduck create interface --file <yaml-file> [--root <dir>] [--json]"],
+        options: [["--file <yaml-file>", "Complete DomainInterface mapping (required; read-only)"]],
+        notes: [
+          "Its model must match the product, and its ownerDomain and Guarantee references must already exist; it is added to the owner Domain's interfaces list. Fields: docs/model-reference.md.",
+        ],
+        examples: ["ddduck create interface --file interface.yaml"],
+      },
       guarantee: {
-        summary: "Add a Guarantee; its ID is allocated automatically.",
+        summary: "Add a Guarantee; its ID is allocated automatically unless --id is given.",
         usage: [
-          "ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> --owner <domain-id> --statement <text> [--root <dir>] [--json]",
+          "ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> --owner <domain-id> --statement <text> [--id <guarantee-id>] [--allow-duplicate] [--root <dir>] [--json]",
         ],
         options: [
           ["--origin <origin>", "ID prefix, such as CAT (required)"],
           ["--classification <type>", "invariant or acceptance-criterion (required)"],
           ["--owner <domain-id>", "Owning Domain (required)"],
           ["--statement <text>", "The guaranteed behavior (required)"],
+          ["--id <guarantee-id>", "Exact ID, such as CAT-INV-01; refused if it already exists"],
+          ["--allow-duplicate", "Create even when an identical active Guarantee exists"],
         ],
-        notes: ["The ID is the next serial for the origin and classification, such as CAT-INV-01."],
+        notes: [
+          "Without --id, the ID is the next serial for the origin and classification, such as CAT-INV-01.",
+          "Safe to retry: an existing --id, or without --id an active Guarantee with the same owner, classification, and statement, is refused and nothing is created.",
+        ],
         examples: [
           "ddduck create guarantee --origin CAT --classification invariant --owner domain:catalog --statement 'A Book has a stable catalog identity.'",
         ],
@@ -365,7 +402,10 @@ const COMMANDS = {
       ROOT_OPTION,
       JSON_OPTION,
     ],
-    notes: ["Refused while an active UseCase or DomainInterface still references the Guarantee."],
+    notes: [
+      "Refused while an active UseCase, DomainInterface, or Relationship still references the Guarantee.",
+      "The decision is a decisions/ADR-NNN-<slug>.md file in the product root; docs/templates/decision-record.md is a template.",
+    ],
     writes: "the source Guarantee's lifecycle state and all generated views through staged publication.",
     ...MUTATION_CONTRACT,
     examples: ["ddduck split guarantee CAT-INV-01 --into CAT-INV-02,CAT-INV-03 --decision ADR-001"],
@@ -379,7 +419,10 @@ const COMMANDS = {
       ROOT_OPTION,
       JSON_OPTION,
     ],
-    notes: ["Refused while an active UseCase or DomainInterface still references the Guarantee."],
+    notes: [
+      "Refused while an active UseCase, DomainInterface, or Relationship still references the Guarantee.",
+      "The decision is a decisions/ADR-NNN-<slug>.md file in the product root; docs/templates/decision-record.md is a template.",
+    ],
     writes: "the Guarantee's lifecycle state and all generated views through staged publication.",
     ...MUTATION_CONTRACT,
     examples: ["ddduck retire guarantee CAT-INV-01 --decision ADR-001"],
@@ -455,7 +498,7 @@ function renderOverview() {
     ]),
     "",
     ...section("Product root", [
-      "When --root is omitted, ddduck uses the enclosing product root, then the repository config productRoot, then a unique product.yaml found in the repository.",
+      "When --root is omitted, ddduck resolves the product root from the working directory and the repository config; see Product root resolution in the docs below.",
     ]),
     "",
     ...section("Exit status", [
@@ -465,6 +508,8 @@ function renderOverview() {
     "Typical flow: ddduck init, edit model/, ddduck generate, ddduck check.",
     "Run `ddduck <command> --help` for command details.",
     `Docs: ${DOCS_URL}`,
+    "Troubleshooting:",
+    `  ${TROUBLESHOOTING_URL}`,
   );
   return finish(out);
 }
@@ -490,7 +535,8 @@ function renderCommand(command, entry, focused) {
   if (page.options?.length) out.push("", "Options:", ...optionRows(page.options));
   if (page.notes?.length) out.push("", "Notes:", ...page.notes.flatMap((note) => wrap(note, WIDTH, "    ", "  - ")));
   out.push("", ...field("Writes", page.writes), ...field("Output", page.output), ...field("JSON", page.json));
-  out.push("Exit status:", ...page.exit.flatMap(([code, meaning]) => columns(code, meaning, 3)));
+  const codeWidth = Math.max(3, ...page.exit.map(([code]) => code.length + 2));
+  out.push("Exit status:", ...page.exit.flatMap(([code, meaning]) => columns(code, meaning, codeWidth)));
   if (page.examples?.length) {
     out.push("", page.examples.length === 1 ? "Example:" : "Examples:");
     for (const example of page.examples) out.push(...wrapUsage(example, "  "));

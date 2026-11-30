@@ -22,6 +22,7 @@ import { parseDocument } from "yaml";
 import { detectProductLayout, loadProductNodes, nodeDirectoryKinds } from "./lib/product-layout.mjs";
 import { shouldIgnoreScanEntry } from "./lib/scan-ignore.mjs";
 import { defaultConfigIgnore, findRepositoryRoot, resolveConfiguredIgnores } from "./lib/ddduck-config.mjs";
+import { standaloneOptionValue } from "./lib/cli-contract.mjs";
 
 const executableRuleChecks = new Set([
   "concept-owner-domain",
@@ -32,6 +33,13 @@ const executableRuleChecks = new Set([
 const markdownReferencePattern =
   /\b(?:(?:model|domain|concept|rel|use-case|interface):[a-z0-9][a-z0-9-]*|[A-Z][A-Z0-9-]+-(?:INV|AC)-[0-9]+|ADR-[0-9]{3})\b/g;
 
+// The create command that adds a node to its owner Domain's list.
+const ownerListCreateCommands = new Map([
+  ["Concept", "concept"],
+  ["DomainInterface", "interface"],
+  ["Guarantee", "guarantee"],
+]);
+
 const defaultFrameworkRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function parseArgs(args) {
@@ -40,24 +48,24 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--root") {
-      parsed.root = args[index + 1];
+      parsed.root = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }
     if (arg === "--base") {
-      parsed.base = args[index + 1];
+      parsed.base = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }
     if (arg === "--docs-root") {
       if (!parsed.docsRoots) parsed.docsRoots = [];
-      parsed.docsRoots.push(args[index + 1]);
+      parsed.docsRoots.push(standaloneOptionValue(args, index));
       index += 1;
       continue;
     }
     if (arg === "--docs-exclude") {
       if (!parsed.docsExcludes) parsed.docsExcludes = [];
-      parsed.docsExcludes.push(args[index + 1]);
+      parsed.docsExcludes.push(standaloneOptionValue(args, index));
       index += 1;
       continue;
     }
@@ -106,7 +114,10 @@ class ProductCheck {
 
   run({ includeDocumentation = true } = {}) {
     this.loadDecisions();
-    this.loadNodes();
+    // A file that fails to load leaves the node set incomplete, so every later
+    // check would only report consequences of the missing nodes (no Model, stale
+    // generated references); report the load failure alone.
+    if (!this.loadNodes()) return this;
     this.validateSchemas();
     this.validateNodeDirectories();
     this.validateEvidenceAnchors();
@@ -136,13 +147,15 @@ class ProductCheck {
       const loaded = loadProductNodes(this.layout);
       this.nodes = loaded.nodes;
       this.nodeFiles = loaded.nodeFiles;
+      return true;
     } catch (error) {
       this.errors.push(error.message);
+      return false;
     }
   }
 
   validateSchemas() {
-    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    const ajv = new Ajv2020({ allErrors: true, strict: false, verbose: true });
     const schemas = new Map();
     const schemaNames = new Map([
       ["Model", "model.schema.json"],
@@ -182,6 +195,28 @@ class ProductCheck {
   }
 
   validateNodeDirectories() {
+    // Only `model/<kind>/*.yaml` files load; report anything else that looks
+    // like a node (a sub-directory or a `.yml` file) instead of skipping it.
+    for (const directory of this.layout.nodeDirectories) {
+      const directoryPath = path.join(this.root, "model", directory);
+      let entries;
+      try {
+        entries = readdirSync(directoryPath, { withFileTypes: true });
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
+        throw error;
+      }
+      for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
+        if (entry.name.startsWith(".")) continue;
+        const isDirectory = entry.isDirectory();
+        if (!isDirectory && !/\.ya?ml$/i.test(entry.name)) continue;
+        if (!isDirectory && entry.name.endsWith(".yaml")) continue;
+        this.errors.push(
+          `model/${directory}/${entry.name}: unexpected ${isDirectory ? "directory" : "file"} in model/${directory}, ` +
+            `not loaded (node files must be <name>.yaml directly in model/${directory}/)`,
+        );
+      }
+    }
     for (const [id, filePath] of this.nodeFiles) {
       const segments = path.relative(this.root, filePath).split(path.sep);
       if (segments[0] !== "model") continue;
@@ -208,14 +243,9 @@ class ProductCheck {
     for (const useCaseId of asArray(model.useCases)) this.requireNode(model, useCaseId, "useCases");
     for (const relationshipId of asArray(model.relationships)) this.requireNode(model, relationshipId, "relationships");
     for (const decision of asArray(model.decisions)) this.requireDecision(model, decision, "decisions");
-    const listedRelationships = new Set(asArray(model.relationships));
-    const listedUseCases = new Set(asArray(model.useCases));
+    this.validateModelReachability(model);
     for (const node of this.nodes.values()) {
       if (node.kind !== "Model" && node.model !== model.id) this.addError(node.id, `model must be ${model.id}`);
-      if (node.kind === "Relationship" && !listedRelationships.has(node.id))
-        this.addError(node.id, `model does not list node: ${node.id} in relationships`);
-      if (node.kind === "UseCase" && !listedUseCases.has(node.id))
-        this.addError(node.id, `model does not list node: ${node.id} in useCases`);
       if (["Concept", "DomainInterface", "Guarantee"].includes(node.kind))
         this.requireNode(node, node.ownerDomain, "ownerDomain");
       if (node.kind === "Domain") {
@@ -233,6 +263,44 @@ class ProductCheck {
         this.requireNode(node, node.to, "to");
         this.requireNode(node, node.ownedBy, "ownedBy");
       }
+    }
+  }
+
+  /**
+   * Walk the model from its root (Model -> domains/useCases/relationships,
+   * Domain -> concepts/interfaces/guarantees) and report every Domain,
+   * UseCase, or Relationship file the walk never reaches: such a node would
+   * otherwise vanish from generated views and queries while `check` stays
+   * green. Unreached domain-owned nodes are reported by the ownership policy
+   * (the owner does not list them) or through their unlisted owner Domain.
+   */
+  validateModelReachability(model) {
+    const listingFields = new Map([
+      ["Domain", "domains"],
+      ["UseCase", "useCases"],
+      ["Relationship", "relationships"],
+    ]);
+    const reached = new Set([model.id]);
+    const pending = [model];
+    while (pending.length > 0) {
+      const node = pending.pop();
+      const children =
+        node.kind === "Model"
+          ? [...asArray(node.domains), ...asArray(node.useCases), ...asArray(node.relationships)]
+          : node.kind === "Domain"
+            ? [...asArray(node.concepts), ...asArray(node.interfaces), ...asArray(node.guarantees)]
+            : [];
+      for (const id of children) {
+        const child = this.nodes.get(id);
+        if (!child || reached.has(id)) continue;
+        reached.add(id);
+        pending.push(child);
+      }
+    }
+    for (const node of this.nodes.values()) {
+      const field = listingFields.get(node.kind);
+      if (!field || reached.has(node.id)) continue;
+      this.addError(node.id, `model does not list node: ${node.id} in ${field}`);
     }
   }
 
@@ -261,6 +329,9 @@ class ProductCheck {
 
   validateGuaranteeLifecycle() {
     for (const node of this.nodes.values()) {
+      // The schema also rejects this; its ajv message does not say why.
+      if (node.kind === "Guarantee" && node.status !== "split" && node.successors !== undefined)
+        this.addError(node.id, `successors are only allowed on a split guarantee (status is ${node.status})`);
       if (node.kind === "Guarantee" && node.status === "split") {
         const successors = asArray(node.successors);
         if (successors.length === 0) this.addError(node.id, "split guarantee requires active successors");
@@ -296,8 +367,30 @@ class ProductCheck {
     }
   }
 
+  /**
+   * Resolve the references that no structural check covers. Domain
+   * `excludedConcepts` means "explicitly not owned here, owned by another
+   * domain": each ID must name an existing Concept whose ownerDomain is a
+   * different Domain.
+   */
   validateNoDanglingModelReferences() {
-    // Reference resolution runs while each node is validated; this check is the policy hook for that behavior.
+    for (const domain of this.nodes.values()) {
+      if (domain.kind !== "Domain") continue;
+      for (const id of asArray(domain.excludedConcepts)) {
+        this.referenceCount += 1;
+        const concept = this.nodes.get(id);
+        if (!concept) {
+          this.addError(domain.id, `missing reference ${id} in excludedConcepts`);
+        } else if (concept.kind !== "Concept") {
+          this.addError(domain.id, `excludedConcepts entry ${id} must be a Concept, found ${concept.kind}`);
+        } else if (concept.ownerDomain === domain.id) {
+          this.addError(
+            domain.id,
+            `excluded concept ${id} must be owned by another domain, but its ownerDomain is ${domain.id}`,
+          );
+        }
+      }
+    }
   }
 
   validateDocumentationReferences() {
@@ -367,11 +460,15 @@ class ProductCheck {
             baseNode.id,
             `closed guarantee must keep lifecycleDecision ${baseNode.lifecycleDecision} from base`,
           );
-        const baseSuccessors = asArray(baseNode.successors);
+        // Only a split guarantee carries successors (the schema rejects them
+        // elsewhere), so a contradictory list on a retired base record is not
+        // protected and can be removed.
+        const baseSuccessors = baseNode.status === "split" ? asArray(baseNode.successors) : [];
         const currentSuccessors = asArray(current.successors);
         if (
-          baseSuccessors.length !== currentSuccessors.length ||
-          baseSuccessors.some((id, index) => currentSuccessors[index] !== id)
+          baseNode.status === "split" &&
+          (baseSuccessors.length !== currentSuccessors.length ||
+            baseSuccessors.some((id, index) => currentSuccessors[index] !== id))
         )
           this.addError(baseNode.id, `closed guarantee must keep successors ${baseSuccessors.join(", ")} from base`);
       }
@@ -438,7 +535,13 @@ class ProductCheck {
     for (const node of ownedNodes) {
       const domainIds = owningDomainsByNode.get(node.id) ?? [];
       if (!domainIds.includes(node.ownerDomain)) {
-        this.addError(node.id, `owner domain does not list node: ${node.id} ownerDomain ${node.ownerDomain}`);
+        // The fix belongs in the owner Domain's list, so file it there when that Domain exists.
+        const field = ownedNodeKinds.get(node.kind);
+        const filedUnder = this.nodes.get(node.ownerDomain)?.kind === "Domain" ? node.ownerDomain : node.id;
+        this.addError(
+          filedUnder,
+          `owner domain does not list node: ${node.id} ownerDomain ${node.ownerDomain}; add ${node.id} to ${field} in ${this.fileOf(node.ownerDomain)} (ddduck create ${ownerListCreateCommands.get(node.kind)} maintains that list)`,
+        );
       }
       for (const domainId of domainIds) {
         if (domainId !== node.ownerDomain) {
@@ -460,7 +563,10 @@ class ProductCheck {
     if (!this.decisions.has(id)) this.addError(node.id, `missing decision ${id} in ${field}`);
   }
   addError(id, message) {
-    this.errors.push(`${this.nodeFiles.get(id) ? path.relative(this.root, this.nodeFiles.get(id)) : id}: ${message}`);
+    this.errors.push(`${this.fileOf(id)}: ${message}`);
+  }
+  fileOf(id) {
+    return this.nodeFiles.get(id) ? path.relative(this.root, this.nodeFiles.get(id)) : id;
   }
 }
 
@@ -468,13 +574,20 @@ class ProductCheck {
  * Render one ajv error for a checker diagnostic. An unknown field is named
  * explicitly, since it is the usual symptom of a model written for a newer
  * ddduck (ADR-005: fail explicitly on an unsupported contract); ajv's own
- * phrase is kept in parentheses so existing matchers still apply.
- * @param {{ keyword: string, message?: string, params?: Record<string, unknown> }} error - One ajv error object.
+ * phrase is kept in parentheses so existing matchers still apply. A const
+ * mismatch appends the supported value and, when ajv ran verbose, the found one.
+ * @param {{ keyword: string, message?: string, params?: Record<string, unknown>, data?: unknown }} error - One ajv error object.
  * @returns {string} Message text for the diagnostic.
  */
 export function schemaErrorMessage(error) {
   if (error.keyword === "additionalProperties" && typeof error.params?.additionalProperty === "string") {
     return `unknown field ${JSON.stringify(error.params.additionalProperty)} (${error.message})`;
+  }
+  // A const mismatch (schemaVersion is the usual one) names the supported and
+  // the found value, so a model written for a newer ddduck is recognizable.
+  if (error.keyword === "const" && error.params && "allowedValue" in error.params) {
+    const found = "data" in error ? ` (found ${JSON.stringify(error.data)})` : "";
+    return `${error.message} ${JSON.stringify(error.params.allowedValue)}${found}`;
   }
   return error.message;
 }
@@ -499,7 +612,7 @@ function listFiles(directory, pattern) {
  * @param {string[]} [excludedPaths] - Absolute directories whose subtrees are skipped (a scanned root itself is never skipped).
  * @returns {string[]} Sorted absolute Markdown file paths.
  */
-function listMarkdownFiles(rootPath, ignoredEntryNames = [], excludedPaths = []) {
+export function listMarkdownFiles(rootPath, ignoredEntryNames = [], excludedPaths = []) {
   const files = [];
   const excluded = new Set(excludedPaths);
 
@@ -595,7 +708,17 @@ export function validateProduct(
   const root = path.resolve(rootPath);
   const basePath = baseRoot ? path.resolve(baseRoot) : undefined;
   const docsRoots = documentationRoots?.map((docsRoot) => path.resolve(docsRoot)) ?? [root];
-  const docsExcludes = documentationExcludes.map((excluded) => path.resolve(excluded));
+  // Match an exclude under both its spelled and its physical path, so a
+  // symlinked spelling ($PWD under /tmp on macOS, a symlinked checkout) still
+  // excludes the walked directory, whichever form the docs root was given in.
+  const docsExcludes = documentationExcludes.flatMap((excluded) => {
+    const resolved = path.resolve(excluded);
+    try {
+      return [...new Set([resolved, realpathSync(resolved)])];
+    } catch {
+      return [resolved];
+    }
+  });
   return new ProductCheck(root, defaultFrameworkRoot, basePath, docsRoots, {
     sourceOnly,
     documentationExcludes: docsExcludes,

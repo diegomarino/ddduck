@@ -117,11 +117,39 @@ test("invalid configured roots report that root and do not fall back", () => {
   const repo = makeRepo();
   const invalid = path.join(repo, "docs", "ddd");
   mkdirSync(path.join(invalid, "model"), { recursive: true });
-  writeFileSync(path.join(invalid, "product.yaml"), "kind: NotAModel\n");
   makeProduct(repo, "ddd", "model:fallback");
   writeConfig(repo, "docs/ddd");
 
   assert.throws(() => resolveProductRoot({ cwd: repo }), /Configured product root is invalid.*docs\/ddd/s);
+});
+
+test("selected roots resolve a product.yaml that fails the discovery shape probe", () => {
+  for (const [label, from, to] of [
+    ["unquoted schemaVersion", 'schemaVersion: "1"', "schemaVersion: 1"],
+    ["newer schemaVersion", 'schemaVersion: "1"', 'schemaVersion: "2"'],
+    ["kind typo", "kind: Model", "kind: Modle"],
+  ]) {
+    const repo = makeRepo();
+    const product = makeProduct(repo, "docs/ddd", "model:selected");
+    const productPath = path.join(product, "product.yaml");
+    writeFileSync(productPath, readFileSync(productPath, "utf8").replace(from, to));
+    makeProduct(repo, "ddd", "model:fallback");
+
+    assert.equal(resolveProductRoot({ cwd: repo, explicitRoot: product }), realpathSync(product), label);
+    writeConfig(repo, "docs/ddd");
+    assert.equal(resolveProductRoot({ cwd: repo }), realpathSync(product), label);
+  }
+});
+
+test("an explicit root without product.yaml is refused without asking for --root again", () => {
+  const repo = makeRepo();
+  const empty = path.join(repo, "empty");
+  mkdirSync(empty);
+
+  assert.throws(
+    () => resolveProductRoot({ cwd: repo, explicitRoot: empty }),
+    (error) => /Explicit product root is invalid: .*empty contains no product\.yaml$/.test(error.message),
+  );
 });
 
 test("broken config JSON names the config file in the failure", () => {
@@ -150,6 +178,22 @@ test("discovery still finds products when the repository root has a dot-prefixed
   const product = makeProduct(repo, "ddd", "model:dotted-root");
 
   assert.equal(resolveProductRoot({ cwd: repo }), realpathSync(product));
+});
+
+test("outside Git the enclosing-root walk is not bounded by the current directory", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "ddduck-root-resolver-nogit-"));
+  const product = makeProduct(directory, "ddd", "model:nogit");
+
+  assert.equal(resolveProductRoot({ cwd: path.join(product, "model", "domains") }), realpathSync(product));
+});
+
+test("outside Git the nearest ancestor config selects the product root", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "ddduck-root-resolver-nogit-"));
+  const product = makeProduct(directory, "ddd", "model:nogit-config");
+  writeConfig(directory, "ddd");
+  mkdirSync(path.join(directory, "docs", "notes"), { recursive: true });
+
+  assert.equal(resolveProductRoot({ cwd: path.join(directory, "docs", "notes") }), realpathSync(product));
 });
 
 function makeRepo() {

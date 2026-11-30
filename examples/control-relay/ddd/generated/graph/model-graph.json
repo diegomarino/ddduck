@@ -186,7 +186,7 @@
       "label": "targets",
       "source": "rel:directive-targets-recipient",
       "relationshipType": "targets",
-      "mode": "confirmed-delivery"
+      "mode": "ordinary-flow"
     }
   ]
 }

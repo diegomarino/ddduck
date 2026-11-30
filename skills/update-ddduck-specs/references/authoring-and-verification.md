@@ -4,7 +4,7 @@ Read this reference before proposing or applying canonical ddduck changes.
 
 ## Resolve and classify once
 
-Root resolution is delegated to the executable, so resolve one first with the probe order in [executable resolution](executable-resolution.md). Every `ddduck …` command in this file names that resolved command; substitute it before running. Then use an explicitly requested root. Otherwise let ddduck resolve the enclosing product root, then the repository config file (`.config/ddduck.*`, `ddduck.config.*`, or `.ddduck/config.*`), then the unique repository candidate. `ddduck query spec --root <root> --json` reports the resolved root. Ambiguity is a stop condition: report candidates and ask rather than initializing a second model.
+Root resolution is delegated to the executable, so resolve one first with the probe order in [executable resolution](executable-resolution.md). Every `ddduck …` command in this file names that resolved command; substitute it before running. Then use an explicitly requested root. Otherwise omit `--root` and let ddduck resolve the root itself, in the order its CLI reference documents under "Product root resolution"; `ddduck query spec --root <root> --json` reports the resolved root. Ambiguity is a stop condition: report candidates and ask rather than initializing a second model.
 
 Classify the selected path. These three states are observations; each requires an inspection that actually ran.
 
@@ -39,15 +39,17 @@ Use the supported operation instead of coordinating parent collections by hand:
 ddduck create domain --id domain:<slug> --name <text> --purpose <text> --root <root>
 ddduck create concept --id concept:<slug> --owner domain:<slug> --name <text> --purpose <text> --root <root>
 ddduck create use-case --file <yaml-file> --root <root>
+ddduck create relationship --file <yaml-file> --root <root>
+ddduck create interface --file <yaml-file> --root <root>
 ```
 
-Use ddduck lifecycle commands for Guarantee creation, movement, splitting, and retirement. Author canonical YAML directly only for kinds or field changes without a supported mutation command, following installed schemas and existing conventions. Never edit generated views.
+Use ddduck lifecycle commands for Guarantee creation, movement, splitting, and retirement; pass `--id` to `create guarantee` so a retry after an ambiguous result is refused instead of creating a duplicate. Author canonical YAML directly only for kinds or field changes without a supported mutation command, following installed schemas and existing conventions. Never edit generated views.
 
 Apply only approved, unambiguous changes. Leave unresolved findings unchanged. A helper coordinates structure and publication; it does not supply product meaning.
 
 ## Verify and read back
 
-For hand-authored canonical edits, run the source-only check before generation. Mutation commands already stage validation and generation, but still perform the common final readback:
+For hand-authored canonical edits, the source-only check is an optional diagnostic before generation. Mutation commands already stage validation and generation, but still perform the common final readback:
 
 ```bash
 ddduck check --root <root> --source-only

@@ -14,8 +14,17 @@ import { shellQuote } from "./context-pack.mjs";
 
 const defaultOperations = { spawnSync, readAnswer };
 
-/** The delegated CLI, pinned so npx resolves it from the registry. */
-export const skillsPackageSpecifier = "skills@^1.7.0";
+/**
+ * The exact version of the delegated CLI. It is pinned, not a range: npx
+ * fetches this package at run time with no lockfile or integrity of its own,
+ * so a floating range would let any later release run as the consumer user.
+ * Bumping it is a reviewed change; help, README and docs/cli.md are rendered
+ * from or tested against this one constant.
+ */
+export const skillsPackageVersion = "1.9.1";
+
+/** The delegated CLI, pinned exactly so npx resolves this one release from the registry. */
+export const skillsPackageSpecifier = `skills@${skillsPackageVersion}`;
 
 /**
  * Build the delegated command: every bundled skill, project scope, and no
@@ -74,6 +83,7 @@ export function delegateSkillInstall({
 
   stdout.write(`install skill delegates to the skills CLI; ddduck runs this command in ${repository}:\n`);
   stdout.write(`${renderSkillsAddCommand(skillsDirectory)}\n`);
+  stdout.write(`skills CLI version: ${skillsPackageVersion} (pinned exactly; npx fetches it from the registry)\n`);
   if (!assumeYes) {
     stdout.write("Run it? [y/n] ");
     const answer = resolvedOperations.readAnswer();

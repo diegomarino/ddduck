@@ -5,6 +5,6 @@ model: model:relay-learning
 from: concept:directive
 to: concept:recipient
 relationshipType: targets
-mode: confirmed-delivery
+mode: ordinary-flow
 description: A directive names the recipient whose resolved identity the operator confirms.
 ownedBy: domain:relay

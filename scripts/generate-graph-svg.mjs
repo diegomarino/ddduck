@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
+import { standaloneOptionValue } from "./lib/cli-contract.mjs";
 
 export const jsonInputPath = path.join("generated", "graph", "model-graph.json");
 
@@ -109,9 +110,17 @@ function nodeStatement(node) {
 }
 
 // A DOT subgraph is only drawn as a bounding box when its name starts with
-// `cluster`. Sanitize the domain id into a valid, collision-free cluster name.
-function clusterId(domainId) {
-  return `cluster_${domainId.replace(/[^A-Za-z0-9]+/g, "_")}`;
+// `cluster`. Sanitize the domain id into a valid cluster name; sanitizing is
+// lossy (`domain:a-b` and `domain:a--b` both become `cluster_domain_a_b`), and
+// DOT merges same-named clusters into one box, so a name already taken in this
+// graph gets the first free numeric suffix. Callers visit domains in sorted
+// order, so the suffixes are deterministic.
+function clusterId(domainId, taken) {
+  const base = `cluster_${domainId.replace(/[^A-Za-z0-9]+/g, "_")}`;
+  let name = base;
+  for (let suffix = 2; taken.has(name); suffix += 1) name = `${base}_${suffix}`;
+  taken.add(name);
+  return name;
 }
 
 // Group each Domain node and the nodes it owns (via `ownerDomain`) into its own
@@ -178,11 +187,12 @@ function legendStatements() {
 function nodeSection(nodes) {
   const { clusters, ungrouped } = partitionByDomain(nodes);
   const lines = ungrouped.map(nodeStatement);
+  const taken = new Set(["cluster_legend"]);
 
   for (const domainId of [...clusters.keys()].sort()) {
     const { domain, members } = clusters.get(domainId);
     lines.push(
-      `  subgraph ${clusterId(domainId)} {`,
+      `  subgraph ${clusterId(domainId, taken)} {`,
       `    label=${dotString(domain?.name ?? domainId)}; labeljust="l";`,
       `    style="rounded,filled"; color="#b8c4d0"; fillcolor="#f5f7fa"; fontname="Helvetica";`,
       ...(domain ? [`  ${nodeStatement(domain)}`] : []),
@@ -352,12 +362,12 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--root") {
-      parsed.root = args[index + 1];
+      parsed.root = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }
     if (arg === "--layout") {
-      parsed.layout = args[index + 1];
+      parsed.layout = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }

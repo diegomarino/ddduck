@@ -5,7 +5,7 @@ model: model:ddduck
 from: domain:documentation
 to: domain:metamodel
 relationshipType: reads
-mode: verified-view
+mode: derived-output
 description: Documentation reads canonical model node definitions when
   explaining structure, ownership, and relationships.
 ownedBy: domain:documentation

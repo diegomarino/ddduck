@@ -97,7 +97,7 @@ The model checker is `scripts/check-model.mjs`. It must validate:
 - every model concept has exactly one owning domain where ownership is required;
 - every generated artifact is reproducible from canonical YAML.
 
-The current checker covers YAML parsing, unique IDs, recognized product node kinds, JSON Schema validation, model graph reference resolution, ADR reference resolution, ownership consistency, policy declarations, documentation reference resolution, and validated examples. Separate freshness checks verify generated documentation and graph output.
+When this decision was accepted (2026-07-30), the checker covered YAML parsing, unique IDs, recognized product node kinds, JSON Schema validation, model graph reference resolution, ADR reference resolution, ownership consistency, policy declarations, documentation reference resolution, and validated examples, and separate freshness checks verified generated documentation and graph output. That inventory is not maintained here: the checks now in force are defined by `scripts/check-model.mjs` and its tests (`test/check-model.test.mjs`, `test/check-product.test.mjs`), example products are validated by `tools/check-examples.mjs` (`npm run check:examples`), and generated-view freshness by the `check:docs`, `check:graph`, and `check:graph:svg` scripts.
 
 ## Links
 

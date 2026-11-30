@@ -1,18 +1,19 @@
 /**
  * Resolves which product root a rootless command addresses, in priority
  * order: explicit --root, the enclosing product root of the cwd, the
- * productRoot pinned in the repository config, then repository-wide discovery
+ * productRoot pinned in the repository config (outside Git, the nearest
+ * ancestor config; the upward walk is then unbounded), then repository-wide discovery
  * (a unique primary candidate, or a unique example candidate when run inside
  * it; test/ and fixtures/ candidates are ignored, ambiguity is an error).
  * Also owns resolveInitDestination, the init staging-name prefix, and the
  * nonProductSourceEntries list that mutation staging excludes.
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { validateProduct } from "../check-model.mjs";
-import { findRepositoryRoot, loadDdduckConfig } from "./ddduck-config.mjs";
+import { findDdduckConfigFile, findRepositoryRoot, loadDdduckConfig } from "./ddduck-config.mjs";
 import { shouldIgnoreScanEntry } from "./scan-ignore.mjs";
 
 export { findRepositoryRoot, loadDdduckConfig } from "./ddduck-config.mjs";
@@ -36,8 +37,8 @@ export const nonProductSourceEntries = Object.freeze([
 export function resolveProductRoot({ cwd = process.cwd(), explicitRoot } = {}) {
   if (explicitRoot) return validateSelectedRoot(path.resolve(cwd, explicitRoot), "Explicit product root");
 
-  const repositoryRoot = findRepositoryRoot(cwd);
-  const enclosingRoot = findEnclosingProductRoot(cwd, repositoryRoot);
+  const { repositoryRoot, walkLimit } = resolveSearchBoundary(cwd);
+  const enclosingRoot = findEnclosingProductRoot(cwd, walkLimit);
   if (enclosingRoot) return enclosingRoot;
 
   const config = loadDdduckConfig(repositoryRoot);
@@ -67,21 +68,61 @@ export function resolveProductRoot({ cwd = process.cwd(), explicitRoot } = {}) {
  * @param {{cwd?: string, explicitDestination?: string}} [options] - Working directory and the optional positional destination.
  * @returns {string} Absolute destination path.
  */
-export function resolveInitDestination({ cwd = process.cwd(), explicitDestination } = {}) {
-  if (explicitDestination) return path.resolve(cwd, explicitDestination);
-  const repositoryRoot = findRepositoryRoot(cwd);
-  const config = loadDdduckConfig(repositoryRoot);
-  if (config) return path.resolve(repositoryRoot, config.productRoot);
-  return path.resolve(cwd, "ddd");
+export function resolveInitDestination(options = {}) {
+  return describeInitDestination(options).destination;
 }
 
-function findEnclosingProductRoot(cwd, repositoryRoot) {
+/**
+ * Resolve the init destination together with where it came from, so a refusal
+ * can name the source of a directory the user never typed.
+ * @param {{cwd?: string, explicitDestination?: string}} [options] - Working directory and the optional positional destination.
+ * @returns {{destination: string, source: "argument"|"config"|"default", configPath?: string, productRoot?: string}} Absolute destination and its provenance.
+ */
+export function describeInitDestination({ cwd = process.cwd(), explicitDestination } = {}) {
+  if (explicitDestination) return { destination: path.resolve(cwd, explicitDestination), source: "argument" };
+  const repositoryRoot = findRepositoryRoot(cwd);
+  const config = loadDdduckConfig(repositoryRoot);
+  if (config) {
+    return {
+      destination: path.resolve(repositoryRoot, config.productRoot),
+      source: "config",
+      configPath: path.join(repositoryRoot, findDdduckConfigFile(repositoryRoot)),
+      productRoot: config.productRoot,
+    };
+  }
+  return { destination: path.resolve(cwd, "ddd"), source: "default" };
+}
+
+// Inside Git the repository root bounds the upward walk. Outside Git nothing
+// bounds it: the enclosing-root walk continues to the filesystem root, and the
+// nearest ancestor holding a repository config file acts as the repository
+// root, so rootless commands work from anywhere inside the product tree.
+function resolveSearchBoundary(cwd) {
+  const repositoryRoot = findRepositoryRoot(cwd);
+  if (existsSync(path.join(repositoryRoot, ".git"))) return { repositoryRoot, walkLimit: repositoryRoot };
+  return {
+    repositoryRoot: findConfigAncestor(repositoryRoot) ?? repositoryRoot,
+    walkLimit: path.parse(repositoryRoot).root,
+  };
+}
+
+function findConfigAncestor(start) {
+  let current = start;
+  while (true) {
+    if (findDdduckConfigFile(current)) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function findEnclosingProductRoot(cwd, walkLimit) {
   let current = path.resolve(cwd);
-  while (isSameOrDescendant(current, repositoryRoot)) {
+  while (isSameOrDescendant(current, walkLimit)) {
     if (!path.basename(current).startsWith(initStagingPrefix) && hasProductRootShape(current)) {
       return realpathSync(current);
     }
-    if (current === repositoryRoot) break;
+    if (current === walkLimit) break;
     current = path.dirname(current);
   }
   return null;
@@ -135,8 +176,13 @@ function classifyCandidate(repositoryRoot, root) {
   return "primary";
 }
 
+// An explicitly selected root (--root or the config's productRoot) needs only
+// a product.yaml file: the strict shape probe is for repository-wide discovery.
+// A selected product.yaml with a wrong schemaVersion or kind must reach the
+// command's own validation so it reports the real diagnostic (and, for a model
+// written for a newer ddduck, the upgrade path) instead of a resolver refusal.
 function validateSelectedRoot(root, label, displayPath = root, containingRoot) {
-  if (hasProductRootShape(root)) {
+  if (hasProductFile(root)) {
     const realRoot = realpathSync(root);
     if (containingRoot) {
       const realContainingRoot = realpathSync(containingRoot);
@@ -146,7 +192,17 @@ function validateSelectedRoot(root, label, displayPath = root, containingRoot) {
     }
     return realRoot;
   }
-  throw new Error(`${label} is invalid: ${displayPath}; pass --root <product-root>`);
+  const remedy = containingRoot ? "; pass --root <product-root>" : "";
+  throw new Error(`${label} is invalid: ${displayPath} contains no product.yaml${remedy}`);
+}
+
+function hasProductFile(root) {
+  try {
+    const productPath = path.join(root, "product.yaml");
+    return statSync(root).isDirectory() && lstatSync(productPath).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function passesProductValidation(root) {

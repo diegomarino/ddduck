@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { resolveContainedOutput } from "./product-paths.mjs";
+import { acquirePidLock, releasePidLock } from "./product-operation.mjs";
 
 export const archifyPin = JSON.parse(readFileSync(new URL("./archify-pin.json", import.meta.url), "utf8"));
 const installationPath = ".ddduck/tools/archify";
@@ -39,17 +40,28 @@ export function assertArchifyDestinationUnchanged(directory, marker, captured) {
     throw new Error(`Archify destination changed during operation; preserving it: ${directory}`);
 }
 
+/**
+ * Acquire an Archify install/export lock, reclaiming one whose recorded owner
+ * is dead or unreadable through the same claim protocol as the product lock.
+ * @param {string} lock - Lock file path.
+ * @returns {void}
+ */
 export function acquireArchifyLock(lock) {
-  try {
-    writeFileSync(lock, String(process.pid), { flag: "wx" });
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    const text = readFileSync(lock, "utf8").trim();
-    const owner = /^\d+$/.test(text) ? text : "unknown";
-    // ponytail: manual recovery for interrupted trials; reclaim dead-owner locks for a stable release.
-    const blocked = new Error(`Archify operation lock exists (PID ${owner}): ${lock}`);
-    blocked.nextAction = `Confirm its owner has exited, preserve staging/recovery directories, then remove only ${JSON.stringify(lock)} and retry.`;
-    throw blocked;
+  const reclaimed = [];
+  acquirePidLock(
+    lock,
+    `${lock}.reclaim`,
+    (busyPath, ownerPid) => {
+      const blocked = new Error(`Archify operation lock exists (PID ${ownerPid ?? "unknown"}): ${busyPath}`);
+      blocked.nextAction = ownerPid
+        ? `Wait for process ${ownerPid} to finish and retry; if it has exited or is not a ddduck operation, preserve staging/recovery directories, then remove only ${JSON.stringify(busyPath)} and retry.`
+        : `Confirm no other ddduck operation is running, preserve staging/recovery directories, then remove only ${JSON.stringify(busyPath)} and retry.`;
+      return blocked;
+    },
+    reclaimed,
+  );
+  if (reclaimed.length > 0) {
+    process.stderr.write(`Reclaimed interrupted Archify operation lock: ${lock}\n`);
   }
 }
 
@@ -68,8 +80,18 @@ export function inspectRuntime(repository, pin = archifyPin) {
     if (!existsSync(receipt)) return { ...result, status: "unmanaged" };
     const installed = JSON.parse(readFileSync(receipt, "utf8"));
     if (JSON.stringify(installed) !== JSON.stringify(pin)) return { ...result, status: "incompatible" };
+    // The documented team workflow commits lock.json and ignores runtime/, so a
+    // fresh clone has the pin but no runtime: that is "not installed on this
+    // machine", not damage.
+    if (!existsSync(resolveContainedOutput(repository, `${installationPath}/runtime`)))
+      return {
+        ...result,
+        status: "not-installed",
+        reason: "lock.json is present but runtime/ is absent, as in a fresh clone that ignores runtime/.",
+      };
     for (const [file, hash] of Object.entries(pin.files)) {
       const candidate = resolveContainedOutput(repository, `${installationPath}/runtime/${file}`);
+      if (!existsSync(candidate)) throw new Error(`Missing runtime file: ${file}`);
       if (digest(readFileSync(candidate)) !== hash) throw new Error(`Integrity mismatch: ${file}`);
     }
     return { ...result, status: "ready" };
@@ -133,6 +155,6 @@ export async function installRuntime(repository, pin = archifyPin, fetchFile = d
   } finally {
     if (stage && (committed || !existsSync(path.join(stage, "previous"))))
       rmSync(stage, { recursive: true, force: true });
-    rmSync(lock);
+    releasePidLock(lock);
   }
 }

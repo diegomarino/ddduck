@@ -2,8 +2,9 @@
 
 /**
  * Renders the generated Markdown view generated/docs/model-overview.md from a
- * product root's canonical YAML: domains with their concepts, interfaces, and
- * active guarantees, then use cases, interfaces, relationships, and decisions.
+ * product root's canonical YAML: domains with their concepts, excluded
+ * concepts (when listed), interfaces, and active guarantees, then use cases,
+ * interfaces, relationships, and decisions.
  * Inactive (split/retired) guarantees are excluded. buildModelOverview feeds
  * the freshness gate (check-generated-docs.mjs); writeModelOverview is called
  * by init and the staged operation runner. Also runnable standalone via --root.
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { detectProductLayout, loadProductNodes } from "./lib/product-layout.mjs";
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
+import { standaloneOptionValue } from "./lib/cli-contract.mjs";
 
 const outputPath = path.join("generated", "docs", "model-overview.md");
 
@@ -65,6 +67,7 @@ function assembleModelView(graph, modelId) {
       return {
         ...domain,
         concepts: resolveExistingNodes(graph, domain.concepts),
+        excludedConcepts: resolveExistingNodes(graph, domain.excludedConcepts),
         interfaces: resolveExistingNodes(graph, domain.interfaces),
         guarantees: resolveExistingNodes(graph, domain.guarantees),
       };
@@ -99,6 +102,7 @@ function renderModelOverview(view) {
   for (const domain of view.domains) {
     lines.push(`### ${domain.name} (\`${domain.id}\`)`, "", domain.purpose, "");
     renderNodeList(lines, "Concepts", domain.concepts);
+    renderExcludedConcepts(lines, domain.excludedConcepts);
     renderNodeList(lines, "Interfaces", domain.interfaces);
     renderNodeList(lines, "Active guarantees", domain.guarantees);
   }
@@ -145,6 +149,16 @@ function renderNodeList(lines, title, nodes) {
   lines.push(`#### ${title}`, "");
   if (nodes.length === 0) lines.push("- None.");
   for (const node of nodes) lines.push(`- \`${node.id}\` - ${nodeLabel(node)}`);
+  lines.push("");
+}
+
+// Omitted when empty so overviews of domains without the optional field stay byte-identical.
+function renderExcludedConcepts(lines, concepts) {
+  if (concepts.length === 0) return;
+  lines.push("#### Excluded concepts", "", "Explicitly not owned here; each is owned by another domain.", "");
+  for (const concept of concepts) {
+    lines.push(`- \`${concept.id}\` - ${nodeLabel(concept)} (owned by \`${concept.ownerDomain}\`)`);
+  }
   lines.push("");
 }
 
@@ -209,7 +223,7 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--root") {
-      parsed.root = args[index + 1];
+      parsed.root = standaloneOptionValue(args, index);
       index += 1;
       continue;
     }

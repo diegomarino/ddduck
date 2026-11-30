@@ -4,19 +4,51 @@ on:
   release:
     types: [published]
 
+# No job holds id-token unless it declares it; only the publish job does.
 permissions:
   contents: read
-  id-token: write # required for npm OIDC trusted publishing
 
 concurrency:
   group: publish-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    # Dormant switch — remains a no-op until the go-public runbook sets this.
+  verify:
+    # Release switch: live while the repository variable is 'true'; unset it to pause publishing.
     if: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
+    # The full dev toolchain (eslint, prettier, markdownlint, tests) runs here,
+    # in a job that cannot mint the OIDC publish token.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the released tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        # No current dependency uses lifecycle scripts; keep it that way here.
+        run: npm ci --ignore-scripts
+
+      - name: Run the release checks
+        # What prepublishOnly used to run inside the publish job.
+        run: npm run release:check
+
+  publish:
+    needs: verify
+    if: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # required for npm OIDC trusted publishing
+    # This job holds the OIDC token, so it runs no dependency code: no
+    # lifecycle scripts, no npm run. Verification already passed in `verify`.
     steps:
       - name: Check out the released tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,9 +79,12 @@ jobs:
           ' "$version"
 
       - name: Install dependencies
-        run: npm ci
+        # --ignore-scripts: no dependency lifecycle script runs next to the OIDC token.
+        run: npm ci --ignore-scripts
 
       - name: Publish to npm with provenance
         # OIDC trusted publishing: no NODE_AUTH_TOKEN. --provenance is required
         # explicitly; id-token:write alone does not generate provenance.
-        run: npm publish --provenance --access public
+        # --ignore-scripts skips prepublishOnly (release:check), which the
+        # verify job already ran on the same tag.
+        run: npm publish --provenance --access public --ignore-scripts

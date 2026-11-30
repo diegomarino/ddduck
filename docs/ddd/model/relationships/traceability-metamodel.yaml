@@ -5,7 +5,7 @@ model: model:ddduck
 from: domain:traceability
 to: domain:metamodel
 relationshipType: validates
-mode: graph-read
+mode: verification
 description: Traceability validates that model nodes and edges defined under
   Metamodel resolve and remain coherent.
 ownedBy: domain:traceability

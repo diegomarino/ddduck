@@ -5,12 +5,13 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
-  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +25,16 @@ import { renderSkillsAddCommand } from "../scripts/lib/skill-delegation.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "scripts", "ddduck.mjs");
+
+test("a CLI child that ends without an exit status explains why in its stderr", () => {
+  const killed = spawnNode(["-e", "process.kill(process.pid, 'SIGKILL')"]);
+  assert.equal(killed.status, null);
+  assert.match(killed.stderr, /\[test harness\] node -e .* was killed by SIGKILL; it has no exit status\./);
+
+  const hung = spawnNode(["-e", "setTimeout(() => {}, 30000)"], { timeout: 200 });
+  assert.equal(hung.status, null);
+  assert.match(hung.stderr, /timed out after 200 ms and was killed with SIGTERM/);
+});
 
 test("renders top-level help without diagnostics", () => {
   const result = runDdd(["--help"]);
@@ -515,7 +526,11 @@ test("install skill prints the exact delegated command before asking to run it",
 
   assert.equal(result.status, 1);
   assert.match(result.stdout, new RegExp(`^${escapeRegExp(renderSkillsAddCommand(path.join(root, "skills")))}$`, "m"));
-  assert.match(result.stdout, /--package=skills@/, "the printed command must pin the delegated package");
+  assert.match(
+    result.stdout,
+    /--package=skills@\d+\.\d+\.\d+'/,
+    "the printed command must pin the delegated package to an exact version",
+  );
   assert.match(result.stdout, /\[y\/n\]/);
   assert.match(result.stderr, /Error: install skill declined at the confirmation prompt/);
   assert.match(result.stderr, /Next: .*--yes/);
@@ -608,13 +623,13 @@ test("init reports canonical and generated paths in text and JSON", () => {
   });
 });
 
-test("an invalid product ID error teaches the expected format with an example", () => {
+test("an invalid Model ID error teaches the expected format with an example", () => {
   const destination = mkdtempSync(path.join(tmpdir(), "ddduck-invalid-id-"));
 
   const result = runDdd(["init", "--yes", destination, "--id", "library"]);
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Invalid product ID "library"/);
+  assert.match(result.stderr, /Invalid Model ID "library"/);
   assert.match(result.stderr, /expected model:<lowercase-slug> \(for example model:library\)/);
 });
 
@@ -1358,6 +1373,10 @@ test("a mutation reclaims a stale operation lock left by a dead process", () => 
   const generated = runDdd(["generate", "--root", destination]);
 
   assert.equal(generated.status, 0, generated.stderr);
+  assert.match(
+    generated.stderr,
+    /Reclaimed interrupted ddduck operation state in .*: \.ddduck-operation\.lock, \.ddduck-operation-stage-orphan\n/,
+  );
   assertOperationalArtifactsAbsent(destination);
 });
 
@@ -1491,17 +1510,81 @@ test("a retryable busy failure exits 2 while other failures keep exit 1", () => 
   assert.equal(invalid.status, 1, invalid.stderr);
 });
 
-test("a lock without a readable owner fails naming the lock file and the deletion recovery", () => {
+test("a lock without a readable owner is reclaimed by the mutation check's Next line names", () => {
   const destination = makeProductFixture();
-  const lockPath = path.join(destination, ".ddduck-operation.lock");
-  writeFileSync(lockPath, "");
+  assert.equal(runDdd(["generate", "--root", destination]).status, 0);
+  writeFileSync(path.join(destination, ".ddduck-operation.lock"), "interrupted");
+  // Left by an interrupted run: older than the ownerless-lock grace period.
+  utimesSync(
+    path.join(destination, ".ddduck-operation.lock"),
+    new Date(Date.now() - 60_000),
+    new Date(Date.now() - 60_000),
+  );
+
+  const checked = runDdd(["check", "--root", destination]);
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(checked.stderr, /Next: Run ddduck generate --root .* to reclaim the interrupted operation state/);
 
   const generated = runDdd(["generate", "--root", destination]);
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(generated.stderr, /Reclaimed interrupted ddduck operation state in .*: \.ddduck-operation\.lock\n/);
+  assertOperationalArtifactsAbsent(destination);
+  const rechecked = runDdd(["check", "--root", destination]);
+  assert.equal(rechecked.status, 0, rechecked.stderr);
+});
 
-  assert.notEqual(generated.status, 0);
-  assert.match(generated.stderr, /\.ddduck-operation\.lock/);
-  assert.match(generated.stderr, /delete .*\.ddduck-operation\.lock/i);
-  assert.doesNotMatch(generated.stderr, /correct the input/);
+test("check --source-only refuses leftover interrupted-operation state like full check", () => {
+  const destination = makeProductFixture();
+  assert.equal(runDdd(["generate", "--root", destination]).status, 0);
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  writeFileSync(path.join(destination, ".ddduck-operation.lock"), `${deadPid}\n`);
+
+  const checked = runDdd(["check", "--source-only", "--root", destination]);
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(checked.stderr, /interrupted ddduck operation left \.ddduck-operation\.lock/);
+  assert.match(checked.stderr, /Next: Run ddduck generate --root .* to reclaim the interrupted operation state/);
+});
+
+test("a lock whose PID was reused by another user's process is reclaimed instead of busy forever", (context) => {
+  let foreignPid;
+  for (const candidate of [1, 2, 3, 4, 5]) {
+    try {
+      process.kill(candidate, 0);
+    } catch (error) {
+      if (error.code === "EPERM") {
+        foreignPid = candidate;
+        break;
+      }
+    }
+  }
+  if (foreignPid === undefined || typeof process.getuid !== "function") {
+    context.skip("no live process owned by another user is visible");
+    return;
+  }
+  const destination = makeProductFixture();
+  writeFileSync(path.join(destination, ".ddduck-operation.lock"), `${foreignPid}\n`);
+
+  const checked = runDdd(["check", "--root", destination]);
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(checked.stderr, /interrupted ddduck operation left \.ddduck-operation\.lock/);
+
+  const generated = runDdd(["generate", "--root", destination]);
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(generated.stderr, /Reclaimed interrupted ddduck operation state/);
+  assertOperationalArtifactsAbsent(destination);
+});
+
+test("check and generate agree on a symbolic link outside the canonical inputs", () => {
+  const destination = makeProductFixture();
+  assert.equal(runDdd(["generate", "--root", destination]).status, 0);
+  mkdirSync(path.join(destination, "assets"));
+  symlinkSync("/etc/hosts", path.join(destination, "assets", "hosts-link"));
+
+  const checked = runDdd(["check", "--root", destination]);
+  assert.equal(checked.status, 0, checked.stderr);
+  const generated = runDdd(["generate", "--root", destination]);
+  assert.equal(generated.status, 0, generated.stderr);
+  assertOperationalArtifactsAbsent(destination);
 });
 
 test("check reports leftover interrupted-operation state instead of staying green", () => {
@@ -1635,6 +1718,25 @@ test("validation failures point at the listed source files, not the CLI input", 
   assert.equal(checked.status, 1);
   assert.match(checked.stderr, /Next: Fix the listed source files, then re-run ddduck check\./);
   assert.doesNotMatch(checked.stderr, /correct the input/);
+});
+
+test("an explicit root with a newer schemaVersion reports the checker diagnostic and the upgrade path", () => {
+  const destination = makeProductFixture();
+  const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const productPath = path.join(destination, "product.yaml");
+  writeFileSync(productPath, readFileSync(productPath, "utf8").replace('schemaVersion: "1"', 'schemaVersion: "2"'));
+
+  const checked = runDdd(["check", "--root", destination]);
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(
+    checked.stderr,
+    /product\.yaml: schema validation failed at \/schemaVersion: must be equal to constant "1" \(found "2"\)/,
+  );
+  assert.match(
+    checked.stderr,
+    new RegExp(`upgrade ddduck \\(installed: ${version.replaceAll(".", "\\.")}\\) and retry\\.\n$`),
+  );
+  assert.doesNotMatch(checked.stderr, /pass --root/);
 });
 
 test("an unknown field is named and the next action suggests removing it or upgrading ddduck", () => {
@@ -1891,13 +1993,34 @@ function escapeRegExp(value) {
 }
 
 function runDdd(args, cwd = root) {
-  return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+  return spawnNode([cli, ...args], { cwd });
 }
 
 // `install skill` reads its confirmation from standard input; supplying it
 // explicitly keeps the prompt off the test runner's own stdin.
 function runDddWithInput(args, input, cwd = root) {
-  return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input });
+  return spawnNode([cli, ...args], { cwd, input });
+}
+
+// Every synchronous CLI spawn gets a generous per-spawn timeout (override with
+// DDDUCK_TEST_SPAWN_TIMEOUT_MS). A child that ends without an exit status —
+// killed by a signal under machine load, or by that timeout — gets the reason
+// appended to its stderr, so `assert.equal(result.status, 0, result.stderr)`
+// reports why instead of failing on `null` with an empty message.
+const spawnTimeoutMs = Number(process.env.DDDUCK_TEST_SPAWN_TIMEOUT_MS ?? 120_000);
+
+function spawnNode(argv, options = {}) {
+  const timeout = options.timeout ?? spawnTimeoutMs;
+  const result = spawnSync(process.execPath, argv, { encoding: "utf8", ...options, timeout });
+  if (result.status !== null) return result;
+  const command = ["node", ...argv.map((arg) => (arg === cli ? "ddduck" : arg))].join(" ");
+  const reason =
+    result.error?.code === "ETIMEDOUT"
+      ? `timed out after ${timeout} ms and was killed with ${result.signal}`
+      : result.signal
+        ? `was killed by ${result.signal}`
+        : `did not run: ${result.error?.message ?? "unknown error"}`;
+  return { ...result, stderr: `${result.stderr ?? ""}\n[test harness] ${command} ${reason}; it has no exit status.\n` };
 }
 
 function runDddAsync(args) {

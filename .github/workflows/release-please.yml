@@ -5,10 +5,11 @@ on:
     branches:
       - main
 
+# The job authenticates through the GitHub App token below; the default
+# GITHUB_TOKEN gets no write scope, so actions in this job hold one write
+# credential, not two.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 concurrency:
   group: release-please
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   release-please:
-    # Dormant switch — remains a no-op until the go-public runbook sets this.
+    # Release switch: live while the repository variable is 'true'; unset it to pause releases.
     if: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     steps:

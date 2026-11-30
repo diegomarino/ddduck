@@ -1,0 +1,573 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ddduck.local/schemas/query-response.schema.json",
+  "title": "ddduck query response",
+  "description": "One JSON document emitted by ddduck query node, neighbors, impact, anchors, or spec. query context has its own contract in context-pack.schema.json.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/nodeResponse"
+    },
+    {
+      "$ref": "#/$defs/neighborsResponse"
+    },
+    {
+      "$ref": "#/$defs/impactResponse"
+    },
+    {
+      "$ref": "#/$defs/anchorsResponse"
+    },
+    {
+      "$ref": "#/$defs/specResponse"
+    }
+  ],
+  "$defs": {
+    "nodeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "query", "rootModelId", "result", "diagnostics"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "query": {
+          "description": "Echo of the request: the operation, the resolved node ID, and the --history flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operation", "id", "history"],
+          "properties": {
+            "operation": {
+              "const": "node"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "rootModelId": {
+          "type": "string",
+          "pattern": "^model:"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["node"],
+              "properties": {
+                "node": {
+                  "$ref": "#/$defs/fullNode"
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/redirectResult"
+            }
+          ]
+        },
+        "diagnostics": {
+          "description": "Reserved for non-fatal findings; currently always empty.",
+          "type": "array"
+        }
+      }
+    },
+    "neighborsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "query", "rootModelId", "result", "diagnostics"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "query": {
+          "description": "Echo of the request: the operation, the resolved node ID, and the --history flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operation", "id", "history"],
+          "properties": {
+            "operation": {
+              "const": "neighbors"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "rootModelId": {
+          "type": "string",
+          "pattern": "^model:"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["node", "incoming", "outgoing"],
+              "properties": {
+                "node": {
+                  "$ref": "#/$defs/nodeSummary"
+                },
+                "incoming": {
+                  "description": "Edges whose to is the queried node, sorted by edge id; node summarizes the edge's from endpoint.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/edgeHit"
+                  }
+                },
+                "outgoing": {
+                  "description": "Edges whose from is the queried node, sorted by edge id; node summarizes the edge's to endpoint.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/edgeHit"
+                  }
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/redirectResult"
+            }
+          ]
+        },
+        "diagnostics": {
+          "description": "Reserved for non-fatal findings; currently always empty.",
+          "type": "array"
+        }
+      }
+    },
+    "impactResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "query", "rootModelId", "result", "diagnostics"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "query": {
+          "description": "Echo of the request: the operation, the resolved node ID, and the --history flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operation", "id", "history"],
+          "properties": {
+            "operation": {
+              "const": "impact"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "history": {
+              "type": "boolean"
+            },
+            "includeRelationships": {
+              "description": "Present, and true, only when --include-relationships was passed.",
+              "const": true
+            }
+          }
+        },
+        "rootModelId": {
+          "type": "string",
+          "pattern": "^model:"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "impacts"],
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/nodeSummary"
+                },
+                "impacts": {
+                  "description": "Reverse closure: every node that depends on source through owns, requires, preserves, establishes, uses, or guarantees edges (plus relationship edges with --include-relationships), each reached once, breadth first.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["depth", "edge", "node"],
+                    "properties": {
+                      "depth": {
+                        "description": "Number of edges between source and node; 1 is a direct dependent.",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "edge": {
+                        "$ref": "#/$defs/edge"
+                      },
+                      "node": {
+                        "$ref": "#/$defs/nodeSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/redirectResult"
+            }
+          ]
+        },
+        "diagnostics": {
+          "description": "Reserved for non-fatal findings; currently always empty.",
+          "type": "array"
+        }
+      }
+    },
+    "anchorsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "query", "rootModelId", "result", "diagnostics"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "query": {
+          "description": "Echo of the request: the operation, the resolved node ID, and the --history flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operation", "id", "history"],
+          "properties": {
+            "operation": {
+              "const": "anchors"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "rootModelId": {
+          "type": "string",
+          "pattern": "^model:"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "node",
+                "declaredAnchors",
+                "decisions",
+                "policies",
+                "generatedViews",
+                "verificationCommands",
+                "missingEvidence"
+              ],
+              "properties": {
+                "node": {
+                  "$ref": "#/$defs/nodeSummary"
+                },
+                "declaredAnchors": {
+                  "description": "The node's own evidence anchors, sorted by role, path, then anchor.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["path", "anchor", "role"],
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "anchor": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "role": {
+                        "enum": ["source", "decision", "verification"]
+                      }
+                    }
+                  }
+                },
+                "decisions": {
+                  "description": "Decisions cited by the node or by any node that owns it, with their product-relative paths.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "path"],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^ADR-[0-9]{3}$"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                },
+                "policies": {
+                  "description": "IDs of the global policies the checker executed for this product.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "generatedViews": {
+                  "$ref": "#/$defs/generatedViews"
+                },
+                "verificationCommands": {
+                  "$ref": "#/$defs/verificationCommands"
+                },
+                "missingEvidence": {
+                  "description": "Evidence roles not yet covered. source and verification are demanded only of DomainInterface, UseCase, and Guarantee; decision is satisfied by a decision anchor or any reachable decision.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": ["source", "decision", "verification"]
+                  }
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/redirectResult"
+            }
+          ]
+        },
+        "diagnostics": {
+          "description": "Reserved for non-fatal findings; currently always empty.",
+          "type": "array"
+        }
+      }
+    },
+    "specResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "query", "rootModelId", "result", "diagnostics"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "query": {
+          "description": "Echo of the request: the operation, the resolved node ID, and the --history flag.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operation", "id", "history"],
+          "properties": {
+            "operation": {
+              "const": "spec"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^model:"
+            },
+            "history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "rootModelId": {
+          "type": "string",
+          "pattern": "^model:"
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["root", "ownedDomains", "generatedViews", "verificationCommands"],
+          "properties": {
+            "root": {
+              "$ref": "#/$defs/fullNode"
+            },
+            "ownedDomains": {
+              "description": "Summaries of the Domains the Model owns, sorted by edge id.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/nodeSummary"
+              }
+            },
+            "generatedViews": {
+              "$ref": "#/$defs/generatedViews"
+            },
+            "verificationCommands": {
+              "$ref": "#/$defs/verificationCommands"
+            }
+          }
+        },
+        "diagnostics": {
+          "description": "Reserved for non-fatal findings; currently always empty.",
+          "type": "array"
+        }
+      }
+    },
+    "redirectResult": {
+      "description": "Returned instead of the operation's result when the ID names a split or retired Guarantee and --history was not passed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lifecycleRedirect"],
+      "properties": {
+        "lifecycleRedirect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "status", "lifecycleDecision", "successors"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9-]+-(?:INV|AC)-[0-9]+$"
+            },
+            "status": {
+              "enum": ["split", "retired"]
+            },
+            "lifecycleDecision": {
+              "type": "string",
+              "pattern": "^ADR-[0-9]{3}$"
+            },
+            "successors": {
+              "description": "Successor Guarantee IDs, sorted; empty for a retired Guarantee.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9-]+-(?:INV|AC)-[0-9]+$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "fullNode": {
+      "description": "The complete canonical record as stored in YAML (see schemas/product/), plus its product-relative sourcePath.",
+      "type": "object",
+      "required": ["schemaVersion", "kind", "id", "sourcePath"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "kind": {
+          "$ref": "#/$defs/nodeKind"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "nodeSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "sourcePath"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/nodeKind"
+        },
+        "name": {
+          "description": "The node's name, or null when it declares none.",
+          "type": ["string", "null"]
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "nodeKind": {
+      "enum": ["Model", "Domain", "Concept", "Relationship", "UseCase", "DomainInterface", "Guarantee"]
+    },
+    "edge": {
+      "description": "One derived graph edge, identical to an edge in generated/graph/model-graph.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "kind", "label", "source", "relationshipType", "mode"],
+      "properties": {
+        "id": {
+          "description": "The Relationship ID for kind relationship; otherwise edge:<kind>|<from>|<to>.",
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "description": "owns: Model to Domain or Domain to owned member. requires/preserves/establishes: UseCase to Guarantee. uses: UseCase to DomainInterface. guarantees: DomainInterface or Relationship to Guarantee. relationship: a canonical Relationship record.",
+          "enum": ["owns", "requires", "preserves", "establishes", "uses", "guarantees", "relationship"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "description": "ID of the canonical node that declares the edge.",
+          "type": "string",
+          "minLength": 1
+        },
+        "relationshipType": {
+          "description": "The Relationship's relationshipType for kind relationship; otherwise null.",
+          "type": ["string", "null"]
+        },
+        "mode": {
+          "description": "The Relationship's mode for kind relationship; otherwise null.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "edgeHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["edge", "node"],
+      "properties": {
+        "edge": {
+          "$ref": "#/$defs/edge"
+        },
+        "node": {
+          "$ref": "#/$defs/nodeSummary"
+        }
+      }
+    },
+    "generatedViews": {
+      "description": "Freshness of each of the four generated views against the current canonical source.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "freshness"],
+        "properties": {
+          "path": {
+            "enum": [
+              "generated/docs/model-overview.md",
+              "generated/graph/model-graph.json",
+              "generated/graph/model-graph.ndjson",
+              "generated/graph/model-graph.svg"
+            ]
+          },
+          "freshness": {
+            "enum": ["fresh", "stale"]
+          }
+        }
+      }
+    },
+    "verificationCommands": {
+      "description": "Shell-quoted ddduck check and ddduck generate commands for the resolved root.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

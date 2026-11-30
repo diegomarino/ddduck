@@ -74,7 +74,7 @@ test("npm pack ships only the public runtime surface", () => {
     assert.equal(entries.length, 1, result.stdout);
     const paths = entries[0].files.map(({ path: filePath }) => filePath).sort();
     const allowedPath =
-      /^(README\.md|LICENSE|package\.json|docs\/(architecture|cli|getting-started|model|model-reference|definition-workflow|templates\/change-brief)\.md|scripts\/.+|schemas\/.+|policies\/.+|skills\/update-ddduck-specs\/.+)$/;
+      /^(README\.md|LICENSE|package\.json|docs\/(archify|architecture|cli|getting-started|troubleshooting|model|model-reference|definition-workflow|templates\/(change-brief|decision-record))\.md|scripts\/.+|schemas\/.+|policies\/.+|skills\/update-ddduck-specs\/.+)$/;
     const prohibitedPath =
       /^(draft\/|\.superpowers\/|\.worktrees\/|node_modules\/|examples\/|docs\/ddd\/|decisions\/|evals\/|generated\/|model\/|rules\/|test\/)/;
 
@@ -95,8 +95,11 @@ test("npm pack ships only the public runtime surface", () => {
     assert.ok(paths.includes("docs/getting-started.md"));
     assert.ok(paths.includes("docs/model-reference.md"));
     assert.ok(paths.includes("docs/architecture.md"));
+    assert.ok(paths.includes("docs/archify.md"));
+    assert.ok(paths.includes("docs/troubleshooting.md"));
     assert.ok(paths.includes("docs/definition-workflow.md"));
     assert.ok(paths.includes("docs/templates/change-brief.md"));
+    assert.ok(paths.includes("docs/templates/decision-record.md"));
     assert.ok(paths.includes("skills/update-ddduck-specs/SKILL.md"));
     assert.ok(paths.includes("skills/update-ddduck-specs/references/modeling-and-evidence.md"));
     assert.ok(paths.includes("skills/update-ddduck-specs/references/reviewing-changes.md"));

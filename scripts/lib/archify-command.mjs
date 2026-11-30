@@ -26,7 +26,12 @@ import { findRepositoryRoot } from "./ddduck-config.mjs";
 import { resolveProductRoot } from "./product-root-resolver.mjs";
 import { resolveContainedOutput } from "./product-paths.mjs";
 import { CliUsageError, parseCommandArgs } from "./cli-contract.mjs";
-import { assertProductNotBusy, findLeftoverOperationState, validationFailureError } from "./product-operation.mjs";
+import {
+  assertProductNotBusy,
+  findLeftoverOperationState,
+  releasePidLock,
+  validationFailureError,
+} from "./product-operation.mjs";
 import { validateProduct } from "../check-model.mjs";
 import { buildModelGraphOutputs } from "../generate-graph.mjs";
 
@@ -78,15 +83,18 @@ export async function runArchifyCommand(command, args) {
     process.stdout.write(
       options.json
         ? `${JSON.stringify({ ...status, repository, ...(status.status === "ready" ? {} : { nextAction }) })}\n`
-        : `Archify: ${status.status}; integration ${status.integrationVersion}; upstream ${status.upstreamVersion} (${status.commit}).${status.reason ? ` ${status.reason}` : ""}\n${status.status === "ready" ? "" : `Next: ${nextAction}\n`}`,
+        : `Archify: ${describeStatus(status.status)}; integration ${status.integrationVersion}; upstream ${status.upstreamVersion} (${status.commit}).${status.reason ? ` ${status.reason}` : ""}\n${status.status === "ready" ? "" : `Next: ${nextAction}\n`}`,
     );
     if (status.status !== "ready") process.exitCode = 1;
     return;
   }
   if (status.status !== "ready")
-    throw new CliUsageError(`Archify runtime is ${status.status}${status.reason ? `: ${status.reason}` : ""}`, {
-      nextAction,
-    });
+    throw new CliUsageError(
+      `Archify runtime is ${describeStatus(status.status)}${status.reason ? `: ${status.reason}` : ""}`,
+      {
+        nextAction,
+      },
+    );
   const root = resolveProductRoot({ explicitRoot: options.root });
   const result = exportAtlas(root, repository, status.runtime, options.out);
   process.stdout.write(options.json ? `${JSON.stringify(result)}\n` : `Archify atlas: ${result.index}\n`);
@@ -104,26 +112,36 @@ export async function runArchifyCommand(command, args) {
   }
 }
 
+// Human wording for a runtime status; --json keeps the stable token.
+function describeStatus(status) {
+  return status === "not-installed" ? "not installed on this machine" : status;
+}
+
 function exportAtlas(root, repository, runtime, requestedOutput) {
   assertProductNotBusy(root);
-  if (findLeftoverOperationState(root))
-    throw new Error("Product has interrupted operation state; run ddduck check before exporting");
+  const leftover = findLeftoverOperationState(root);
+  if (leftover)
+    throw new CliUsageError(`An interrupted ddduck operation left ${leftover.entries.join(", ")} in ${root}`, {
+      nextAction: `Run ddduck generate --root ${root} to reclaim the interrupted operation state, then retry the export.`,
+    });
   const check = validateProduct(root, { sourceOnly: true });
   if (check.errors.length) throw validationFailureError(root, check.errors);
-  const output = resolveContainedOutput(
-    repository,
-    path.relative(
-      repository,
-      requestedOutput ? path.resolve(requestedOutput) : path.join(root, ".ddduck/exports/archify"),
-    ),
-  );
+  const requestedPath = requestedOutput ? path.resolve(requestedOutput) : path.join(root, ".ddduck/exports/archify");
+  const relativeOutput = path.relative(repository, requestedPath);
+  if (relativeOutput === "" || relativeOutput.split(path.sep)[0] === ".." || path.isAbsolute(relativeOutput))
+    throw new CliUsageError(`export archify --out must name a directory inside the repository ${repository}`, {
+      nextAction: `Pass --out <directory inside ${repository}>, or omit --out for the default, and retry.`,
+    });
+  const output = resolveContainedOutput(repository, relativeOutput);
   if (existsSync(output)) {
     const manifest = resolveContainedOutput(repository, path.relative(repository, path.join(output, "manifest.json")));
     if (
       !existsSync(manifest) ||
       JSON.parse(readFileSync(manifest, "utf8")).integration?.integrationVersion !== archifyPin.integrationVersion
     ) {
-      throw new Error(`Refusing to replace unmanaged atlas directory: ${output}`);
+      throw new CliUsageError(`Refusing to replace unmanaged atlas directory: ${output}`, {
+        nextAction: "Pass --out <new directory> or move the existing directory aside, then retry.",
+      });
     }
   }
   const captured = captureArchifyDestination(output, "manifest.json");
@@ -147,7 +165,9 @@ function exportAtlas(root, repository, runtime, requestedOutput) {
       throw new Error(`Archify rendering failed: ${renderer.error?.message ?? renderer.stderr}`);
     const manifestPath = path.join(candidate, "manifest.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    manifest.source = path.join(output, "model-graph.json");
+    // The atlas ships model-graph.json beside manifest.json; record it relative
+    // to the atlas so the manifest holds no absolute host path.
+    manifest.source = "model-graph.json";
     manifest.integration = {
       integrationVersion: archifyPin.integrationVersion,
       upstreamVersion: archifyPin.upstreamVersion,
@@ -172,6 +192,6 @@ function exportAtlas(root, repository, runtime, requestedOutput) {
     // Preserve recovery bytes if a failed rollback leaves the backup in staging.
     if (stage && (committed || !existsSync(path.join(stage, "previous"))))
       rmSync(stage, { recursive: true, force: true });
-    rmSync(lock);
+    releasePidLock(lock);
   }
 }

@@ -47,61 +47,39 @@ docs/ddd/
 `product.yaml` and files under `model/` are canonical source. `generated/` is derived
 output: never edit it by hand.
 
-Repository-local ddduck tool metadata lives outside the product root in `.ddduck/` at the
-enclosing repository root; without one, `ddduck init` writes it inside the new product root
-instead (see [the CLI reference](docs/cli.md#product-root-resolution)). For example,
-this framework repository stores its own model in `docs/ddd/` and records that selection in:
+The repository configuration lives outside the product root, in one config file at the
+repository root. When none exists, `ddduck init` writes a commented `ddduck.config.jsonc`
+(or `.config/ddduck.jsonc` when `.config/` exists); outside Git it goes inside the new
+product root instead. This framework repository stores its own model in `docs/ddd/` and
+records that selection in its [`ddduck.config.jsonc`](ddduck.config.jsonc):
 
-```json
+```jsonc
 {
+  // Configuration format version. Must be "1".
   "schemaVersion": "1",
+  // Default product root, relative to the repository root. --root always overrides it.
   "productRoot": "docs/ddd",
-  "ignore": ["vendor", "target", "build", "dist", "__pycache__"]
+  // Extra directory names every ddduck scanner skips.
+  "ignore": ["vendor", "target", "build", "dist", "__pycache__"],
 }
 ```
 
-`ignore` lists directory names the scanners skip on top of the always-ignored
-dot-directories and `node_modules`; it is written pre-filled by `ddduck init`
-and fully editable (see [the CLI reference](docs/cli.md)).
+The locations, formats and options are documented in
+[Repository configuration](docs/cli.md#repository-configuration).
 
 ## Authoring
 
-Install the CLI from npm (requires Node.js 22 or newer):
-
 ```bash
-npm install -g ddduck
+npm install -g ddduck   # requires Node.js 22 or newer
+ddduck init             # create a product root (ddd/ by default) and the repository config
+ddduck generate         # after editing canonical YAML: validate it and refresh the views
+ddduck check            # validate source and view freshness; suitable for CI
 ```
 
-For a global npm installation, `ddduck update` shows the installed and latest stable
-versions and confirms the exact npm command before updating. Use `ddduck update --yes`
-to skip confirmation. Local dependencies and linked checkouts use their package manager
-or Git instead; see [the update contract](docs/cli.md#update).
-
-Or run it from a local checkout for contributing (`npm install`, then `npm link` or
-`node <checkout>/scripts/ddduck.mjs` — see
-[Install ddduck](docs/getting-started.md#install-ddduck)). Create a product root with:
-
-```bash
-ddduck init
-```
-
-`init` presents editable defaults for the product name, Model ID, and product directory.
-Press Enter to accept a value or Ctrl+C to cancel without creating files. Product files go
-inside `ddd/` by default; inside Git, `init` writes a commented `ddduck.config.jsonc` (or
-`.config/ddduck.jsonc` when `.config/` exists) at the repository root.
-For scripts, use `ddduck init ddd --id model:<product-id> --yes`; `--yes` accepts defaults
-without prompting and never overwrites a non-empty destination.
-
-`--root <path>` is always the explicit override; without it, ddduck resolves the enclosing
-product root, then the repository config file, then a unique repository candidate (see
-[the CLI reference](docs/cli.md#product-root-resolution) for the full order, including the
-example-candidate fallback), and fails with a diagnostic when the choice is ambiguous. The mutation surface is deliberately narrow —
-`generate`, domain/concept/use-case creation, and the `create`/`move`/`split`/`retire` Guarantee lifecycle commands — and every
-successful source mutation regenerates the derived views. The canonical resolution rules and
-command contracts live in [the CLI reference](docs/cli.md#product-root-resolution).
-
-YAML remains the normal human-authored source format, with `ddduck check` as the deterministic
-safety net.
+`init` prompts for editable defaults; scripts use `ddduck init ddd --id model:<slug> --yes`.
+Without `--root`, commands resolve the product root automatically (see
+[Product root resolution](docs/cli.md#product-root-resolution)). The
+[getting-started guide](docs/getting-started.md) builds a first product step by step.
 
 ## Agent skill
 
@@ -112,7 +90,7 @@ ddduck install skill
 ```
 
 `--repo` defaults to the nearest Git repository root, or the current directory outside Git. ddduck installs nothing itself: it prints the exact
-`npx --yes '--package=skills@^1.7.0' -- skills add <ddduck-package>/skills --skill '*' -y`
+`npx --yes '--package=skills@1.9.1' -- skills add <ddduck-package>/skills --skill '*' -y`
 command it will run, asks `[y/n]`, and
 delegates the installation to the [`skills`](https://www.npmjs.com/package/skills) CLI, which
 supports 79 agent hosts. Pass `--yes` to skip the confirmation in CI or when an agent runs the
@@ -136,17 +114,6 @@ for reads that did not race a mutation. Its boundaries and refusal rules are doc
 [the CLI reference](docs/cli.md#queries); responses conform to
 [`schemas/context-pack.schema.json`](schemas/context-pack.schema.json).
 
-## Agent-readiness evals
+## Contributing
 
-Maintainer surface: see
-[Agent-readiness evals in the development guide](https://github.com/diegomarino/ddduck/blob/main/docs/development.md#agent-readiness-evals).
-
-## Revision-scoped FR-to-code audits
-
-Maintainer surface: see
-[Revision-scoped FR-to-code audits in the development guide](https://github.com/diegomarino/ddduck/blob/main/docs/development.md#revision-scoped-fr-to-code-audits).
-
-## Framework contracts
-
-Global `PolicySpec` declarations live in `policies/`, outside any product graph: see
-[Framework contracts in the development guide](https://github.com/diegomarino/ddduck/blob/main/docs/development.md#framework-contracts).
+Maintainers and contributors: see [the development guide](https://github.com/diegomarino/ddduck/blob/main/docs/development.md).

@@ -5,7 +5,7 @@ model: model:ddduck
 from: domain:traceability
 to: domain:documentation
 relationshipType: validates
-mode: documentation-check
+mode: verification
 description: Traceability validates that documentation references resolve and
   that verified views stay aligned with canonical model facts.
 ownedBy: domain:traceability

@@ -211,3 +211,45 @@ test("named guarantees show their title and ID while retaining the full statemen
   assert.equal(component.title, guarantee.name);
   assert.equal(component.description, guarantee.purpose);
 });
+
+test("the exported manifest holds no absolute host path", async (t) => {
+  const { exportModel } = await import("../scripts/lib/archify-export.mjs");
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync, copyFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const scratch = mkdtempSync(path.join(tmpdir(), "ddduck-archify-manifest-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  // A stand-in runtime with the two seams exportModel uses: the passport
+  // template it adapts and the writeDiagram renderer.
+  const runtime = path.join(scratch, "runtime");
+  mkdirSync(path.join(runtime, "assets"), { recursive: true });
+  mkdirSync(path.join(runtime, "renderers/shared"), { recursive: true });
+  writeFileSync(
+    path.join(runtime, "assets/template.html"),
+    '<html><head></head><body><span id="focus-context" data-passport="context" hidden></span>' +
+      '<div class="relationship-lens-list" id="relationship-lens-list"></div></body></html>',
+  );
+  writeFileSync(
+    path.join(runtime, "renderers/shared/cli.mjs"),
+    'import { writeFileSync } from "node:fs";\nexport function writeDiagram({ outPath, svg }) { writeFileSync(outPath, svg); }\n',
+  );
+  const output = path.join(scratch, "atlas");
+  mkdirSync(output);
+  const source = path.join(output, "model-graph.json");
+  copyFileSync("examples/reminders/ddd/generated/graph/model-graph.json", source);
+
+  await exportModel(source, output, runtime);
+
+  const manifest = load(path.join(output, "manifest.json"));
+  assert.equal(manifest.source, "model-graph.json");
+  assert.equal("archifyRoot" in manifest, false);
+  const absolute = [];
+  const visit = (value, at) => {
+    if (typeof value === "string" && (path.isAbsolute(value) || value.includes(scratch)))
+      absolute.push(`${at}: ${value}`);
+    else if (value && typeof value === "object")
+      for (const [key, child] of Object.entries(value)) visit(child, `${at}.${key}`);
+  };
+  visit(manifest, "manifest");
+  assert.deepEqual(absolute, [], "a published atlas must not reveal host paths");
+});

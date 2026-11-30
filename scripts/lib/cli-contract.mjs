@@ -80,11 +80,39 @@ export function parseCommandArgs(args, { positionals = {}, options = {} } = {}) 
 export { renderHelp } from "./cli-help.mjs";
 
 /**
+ * Read the value of an option in a standalone script parser (scripts/*.mjs run
+ * directly, as the npm gates do). A missing value exits 1 in the CLI error
+ * shape instead of falling back to a default, so a trailing `--root` can never
+ * validate or regenerate a different root than the one meant.
+ * @param {string[]} args - The script's arguments.
+ * @param {number} index - Index of the option whose value follows it.
+ * @returns {string} The option value.
+ */
+export function standaloneOptionValue(args, index) {
+  const value = args[index + 1];
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    writeCliError(new CliUsageError(`Missing value for ${args[index]}`), {
+      nextAction: `Pass ${args[index]} <value> and retry.`,
+    });
+    process.exit(1);
+  }
+  return value;
+}
+
+/**
  * Every option that takes no value, across all commands. Any other `--option`
  * written without `=` consumes the next argument as its value. parseCommandArgs
  * refuses a boolean definition missing from this list, so it cannot drift.
  */
-const BOOLEAN_OPTIONS = new Set(["--json", "--yes", "--open", "--history", "--source-only", "--include-relationships"]);
+const BOOLEAN_OPTIONS = new Set([
+  "--json",
+  "--yes",
+  "--open",
+  "--history",
+  "--source-only",
+  "--include-relationships",
+  "--allow-duplicate",
+]);
 
 /**
  * Whether the arguments ask for help. `--help` always does: no option accepts a

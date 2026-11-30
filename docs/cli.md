@@ -1,7 +1,7 @@
 # CLI reference
 
 `ddduck` operates on a selected product root. Run `ddduck` (or `ddduck --help`), or pass `--help` (alias `-h`) anywhere
-after a command name (including `ddduck <command> <subcommand> --help`), for the built-in help:
+after a command name (including `ddduck <command> <subcommand> --help`) or just before it (`ddduck --help init`), for the built-in help:
 `ddduck --help` lists every command by task, and each command page shows its usage, options, and
 what it writes, prints, emits as JSON, and exits with. Option values may be written as `--option value` or `--option=value`; a value that begins
 with `--` must use the `--option=value` form. Every command rejects unknown options, duplicate
@@ -10,7 +10,8 @@ concise diagnostic (multi-error validation reports keep one line per error) plus
 action to standard error and exit nonzero; errors without a specific next action fall back to a
 command-specific hint. Help exits zero. Exit codes are part of the contract: the one retryable
 failure — a busy product root, whose operation lock is held by a running process — exits 2, so
-retry logic never has to string-match standard error; every other failure exits 1.
+retry logic never has to string-match standard error; every other failure exits 1. The
+[troubleshooting guide](troubleshooting.md) lists each common error with its cause and fix.
 
 This package is published to npm as `ddduck`; install the CLI globally with `npm install -g ddduck`
 (see [the getting-started guide](getting-started.md#install-ddduck)).
@@ -47,18 +48,25 @@ the root in this order:
 
 Discovery admits a candidate by shape — a ddduck `product.yaml` with a sibling `model/`
 directory — not by full validation, so a broken product still resolves and the command's own
-validation reports its errors. Discovery excludes `.git/`, `.ddduck/`, `node_modules/`,
+validation reports its errors. A root you select — `--root` or the config `productRoot` — needs
+only a `product.yaml` file, so an unsupported `schemaVersion` (for example a model written for a
+newer ddduck) or a wrong `kind` is reported by the command's own validation, not by the resolver.
+Discovery excludes `.git/`, `.ddduck/`, `node_modules/`,
 `generated/`, `.superpowers/`, `.worktrees/`, `.ddduck-init-stage-*` staging left by an
 interrupted `init` (the next `init` of the same destination sweeps that debris; staging for
 other destinations is never touched), and test fixtures. Multiple
 viable primary roots
 fail and ask for `--root`, listing every candidate and flagging any that fail validation; the
-resolver never uses an arbitrary first match.
+resolver never uses an arbitrary first match. The
+[architecture guide](architecture.md#where-commands-look) draws the whole decision.
 
 ### Repository configuration
 
 A repository default lives in one config file at the repository root (the nearest ancestor
-containing `.git`; without one, the directory being resolved). ddduck looks for these
+containing `.git`; without one, the nearest ancestor of the current directory that holds a
+config file). Outside Git the upward walk for an enclosing product root also continues to the
+filesystem root, so rootless commands work from any directory inside the product tree. ddduck
+looks for these
 locations, in this documented order:
 
 1. `.config/ddduck.json`, `.config/ddduck.jsonc`, `.config/ddduck.yaml`, `.config/ddduck.yml`
@@ -143,12 +151,12 @@ unsupported installation/version, declined confirmation, npm failure, or failed 
 ## `init`
 
 ```text
-ddduck init [destination] [--name <name>] [--id model:<product-id>] [--yes] [--json]
+ddduck init [product-root] [--name <name>] [--id model:<slug>] [--yes] [--json]
 ```
 
 | Option or argument | Required       | Default                                        | Meaning                                                                     |
 | ------------------ | -------------- | ---------------------------------------------- | --------------------------------------------------------------------------- |
-| `destination`      | no             | config, then `ddd/` directory                  | Empty directory to create as the product root.                              |
+| `product-root`     | no             | config, then `ddd/` directory                  | Empty directory to create as the product root.                              |
 | `--name`           | no             | repository directory name, or explicit ID slug | Product display name.                                                       |
 | `--id`             | no             | `model:<normalized-name>`                      | Root Model ID, matching `model:<lowercase-slug>`.                           |
 | `--yes`            | for automation | false                                          | Accept defaults without prompting; never overwrite a non-empty destination. |
@@ -175,9 +183,13 @@ ddduck init specs --name "Reading Room" --id model:library --yes --json
 `init` writes the canonical directory layout, `product.yaml`, and the four fresh generated views
 (`generated/docs/model-overview.md`, `generated/graph/model-graph.json`,
 `generated/graph/model-graph.ndjson`, and `generated/graph/model-graph.svg`). It refuses a
-non-empty destination, including an already initialized product. Product files live inside
-the destination (`ddd/` by default). Configuration is created at the Git repository root
-as `.ddduck/config.json`, or inside the new product root outside Git; existing configuration
+non-empty destination, including an already initialized product; the refusal names where the
+destination came from (the config `productRoot` or the `ddd/` default), and interactively an
+occupied directory answer is flagged and asked again. An empty destination that is
+the current directory (`ddduck init .`) is filled in place, so the shell stays in a live
+directory; any other destination is published by one rename. Product files live inside
+the destination (`ddd/` by default). When no repository config exists, `init` writes one as
+described in [Repository configuration](#repository-configuration); existing configuration
 is preserved. `--force` is not supported.
 
 On success it reports the Model ID, normalized root, full created paths, configuration
@@ -188,26 +200,34 @@ or uses the working directory outside Git; installation is a separate explicit a
 Use `--repo <repository-root>` to choose another installation target.
 With `--json`, it emits the unchanged object containing
 `operation`, `root`, `affectedIds`, `canonicalPaths`, and `generatedPaths`. On failure it exits
-nonzero without reporting success.
+nonzero without reporting success: 1 for invalid input or a non-empty destination, and 130 when
+a prompt is cancelled (Ctrl+C or closed input), with nothing created.
 
 ## `check`
 
 ```text
 ddduck check [--root <product-root>] [--base <previous-product-root>] \
-  [--docs-root <docs-root> ...] [--source-only]
+  [--docs-root <docs-root> ...] [--docs-exclude <dir> ...] [--source-only]
 ```
 
-| Option          | Default       | Meaning                                                                                                                   |
-| --------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `--root`        | resolved root | Product root to validate.                                                                                                 |
-| `--base`        | none          | Previous product root used to check historical Guarantee retention.                                                       |
-| `--docs-root`   | product root  | Directory scanned for documentation references; repeatable. Passing it replaces the default product-root scope.           |
-| `--source-only` | false         | Validate canonical source only; skip derived-view freshness checks and skip documentation references inside `generated/`. |
+| Option           | Default       | Meaning                                                                                                                   |
+| ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `--root`         | resolved root | Product root to validate.                                                                                                 |
+| `--base`         | none          | Previous product root used to check historical Guarantee retention.                                                       |
+| `--docs-root`    | product root  | Directory scanned for documentation references; repeatable. Passing it replaces the default product-root scope.           |
+| `--docs-exclude` | none          | Subtree skipped by the documentation-reference scan (for example nested example products); repeatable.                    |
+| `--source-only`  | false         | Validate canonical source only; skip derived-view freshness checks and skip documentation references inside `generated/`. |
 
 By default, `check` validates canonical source, then requires fresh generated Markdown and graph
 views. Documentation references are validated only inside the product root; pass one or more
-`--docs-root` directories to widen (and replace) that scope, mirroring the framework's own
-repository-wide gate. Documentation-reference scanning always skips the `docs/audits` and
+`--docs-root` directories to widen (and replace) that scope, and `--docs-exclude` to leave a
+subtree out, mirroring the framework's own repository-wide gate
+(`ddduck check --root docs/ddd --docs-root . --docs-exclude examples`). `--docs-exclude` scopes
+`check` only: mutations (`generate`, `create`, `move`, `split`, `retire`) scan the product root and
+honour only the config `ignore` list, so a missing-reference failure from a mutation names that
+list, and one from `check` names both remedies. Each exclude is matched by its physical path as well
+as its spelling, so a symlinked spelling such as `$PWD/notes` works; an exclude that does not exist
+prints a warning on standard error. Documentation-reference scanning always skips the `docs/audits` and
 `docs/superpowers` directories (paths relative to each scanned root). It writes nothing and keeps standard output empty on success; when `--root`
 was omitted, one standard-error note names the validated root. It exits 2 for a busy root
 (`.ddduck-operation.lock` held by a live ddduck operation — the retryable case), and 1 for
@@ -240,7 +260,9 @@ ddduck generate [--root <product-root>] [--json]
 `generate` validates canonical source before writing `generated/docs/model-overview.md`,
 `generated/graph/model-graph.json`, `generated/graph/model-graph.ndjson`, and
 `generated/graph/model-graph.svg`. A successful text
-result identifies the root, canonical paths (none for generate), and generated paths. It exits
+result identifies the root, canonical paths (none for generate), and generated paths; a `recovered`
+field lists files finished from an interrupted publish (see
+[Creating domains, concepts, use cases, relationships, and interfaces](#creating-domains-concepts-use-cases-relationships-and-interfaces)). It exits
 nonzero without an intended product mutation if validation or contained-output checks fail.
 
 ## `diff`
@@ -276,12 +298,14 @@ Exit 2 means busy, and exit 1 covers invalid or incompatible inputs. Use existin
 and `neighbors` queries on both roots to inspect changed/removed context, then review meaning
 and run historical retention checking separately.
 
-## Creating domains, concepts, and use cases
+## Creating domains, concepts, use cases, relationships, and interfaces
 
 ```text
 ddduck create domain --id domain:<slug> --name <text> --purpose <text> [--root <product-root>] [--json]
 ddduck create concept --id concept:<slug> --owner domain:<slug> --name <text> --purpose <text> [--root <product-root>] [--json]
 ddduck create use-case --file <yaml-file> [--root <product-root>] [--json]
+ddduck create relationship --file <yaml-file> [--root <product-root>] [--json]
+ddduck create interface --file <yaml-file> [--root <product-root>] [--json]
 ```
 
 Domain creation writes the node and adds its ID to the Model's `domains` list. Concept creation
@@ -293,14 +317,29 @@ the selected product and all Guarantee/interface references must already resolve
 the new node and adds its ID to the Model's `useCases` list without changing the input file.
 An empty prerequisite or outcome list is allowed; the tool does not invent obligations.
 
-All three forms derive the destination filename from the validated ID. Duplicate IDs,
+Relationship and interface creation work the same way from a complete canonical `Relationship`
+or `DomainInterface` mapping (fields in the [model reference](model-reference.md)). A
+Relationship's `from`, `to`, `ownedBy`, and Guarantee references must resolve; it is added to the
+Model's `relationships` list. A DomainInterface's `ownerDomain` must be an existing Domain; it is
+added to that Domain's `interfaces` list. A diagnostic about the new record names the input file,
+since the canonical file is never published on failure. `ddduck create` without a kind, or with
+an unknown one, lists the supported kinds.
+
+All five forms derive the destination filename from the validated ID. Duplicate IDs,
 occupied canonical paths, unknown fields, invalid references, or validation/generation
 failures reject the operation without intended publication. Successful operations update
 the owning collection and generate all views through the existing staged mutation runner.
 There is no overwrite mode. Existing YAML comments and unrelated parent fields are retained.
 The result has `operation`, `root`, `affectedIds` (new node and parent), `canonicalPaths`, and
-`generatedPaths`; append `--json` for one JSON document. Publication has the filesystem
-interruption limitations described in the [architecture guide](architecture.md#staged-lifecycle-mutation).
+`generatedPaths`; append `--json` for one JSON document. A publication that fails before any file
+is written is rolled back, and its `Next:` line says nothing was published. One that fails after
+some files are written says they may be partly published and names the kept staging directory;
+the next mutation rolls it forward, as described in the
+[architecture guide](architecture.md#staged-lifecycle-mutation). That mutation's result then also
+has `recovered`, a list of `{stage, canonicalPaths, generatedPaths}` objects naming the files it
+finished (in `--json`, and as a `Finished the interrupted publish from <stage>: <paths>` line on
+standard error). Every mutation's result can carry `recovered`; it is absent when nothing was
+recovered.
 
 ## Guarantee mutations
 
@@ -311,13 +350,21 @@ fresh generated paths. Append `--json` to any command below for one JSON result 
 
 ```text
 ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> \
-  --owner <domain-id> --statement <text> [--root <product-root>] [--json]
+  --owner <domain-id> --statement <text> [--id <guarantee-id>] [--allow-duplicate] \
+  [--root <product-root>] [--json]
 ```
 
 `--origin`, `--classification`, `--owner`, and `--statement` are required. The root is resolved
 through the common product-root rules. `create` allocates the next stable ID for the origin and
-classification, writes its canonical Guarantee YAML, updates the owning Domain, and regenerates
+classification (or uses `--id`, which must be `<ORIGIN>-<INV|AC>-<NN>` for the given origin and
+classification), writes its canonical Guarantee YAML, updates the owning Domain, and regenerates
 views. It exits nonzero if the owner is unknown or any input or staged product is invalid.
+
+Creation is safe to retry after an ambiguous result: an `--id` that already exists is refused,
+and without `--id` an active Guarantee with the same owner, classification, and statement is
+refused (nothing is created; the message names the existing ID). Pass `--allow-duplicate` to
+create such a Guarantee anyway. A Guarantee created by mistake can only leave the model through
+`retire` with a decision, so prefer `--id` in scripts.
 
 ### `move guarantee`
 
@@ -340,8 +387,8 @@ ddduck split guarantee <guarantee-id> --into <successor-id[,successor-id ...]> \
 `<guarantee-id>`, `--into`, and `--decision` are required. `--into` accepts one or more distinct
 active successor IDs; the decision must resolve in the product decision registry.
 `split` preserves the source ID, marks it `split`, records its successors and lifecycle decision,
-then regenerates views. It exits nonzero without an intended mutation if an active UseCase or
-DomainInterface would retain a reference to the non-effective Guarantee.
+then regenerates views. It exits nonzero without an intended mutation if an active UseCase,
+DomainInterface, or Relationship would retain a reference to the non-effective Guarantee.
 
 ### `retire guarantee`
 
@@ -349,9 +396,11 @@ DomainInterface would retain a reference to the non-effective Guarantee.
 ddduck retire guarantee <guarantee-id> --decision ADR-NNN [--root <product-root>] [--json]
 ```
 
-`<guarantee-id>` and `--decision` are required. `retire` requires an active Guarantee and a
-registered decision, marks the Guarantee `retired`, records `lifecycleDecision`, and regenerates
-views. The same active UseCase and DomainInterface safety gate applies. Invalid input or a failed
+`<guarantee-id>` and `--decision` are required. A registered decision is a
+`decisions/ADR-NNN-<slug>.md` file in the product root; the package ships a starting point at
+`docs/templates/decision-record.md`, and the missing-decision error prints its installed path.
+`retire` requires an active Guarantee and a registered decision, marks the Guarantee `retired`, records `lifecycleDecision`, and regenerates
+views. The same active UseCase, DomainInterface, and Relationship safety gate applies. Invalid input or a failed
 staged validation exits nonzero without an intended mutation.
 
 ## Queries
@@ -373,16 +422,8 @@ document contains `schemaVersion`, `query`, `rootModelId`, `result`, and
 Non-context queries accept optional `--history`; without it, a split or retired
 Guarantee resolves to its lifecycle redirect rather than its historical contract.
 
-```mermaid
-sequenceDiagram
-  participant Caller
-  participant CLI as ddduck query
-  participant Model as Canonical product root
-  Caller->>CLI: query context --id ... --root ... --json
-  CLI->>Model: Load and resolve selected source
-  CLI-->>Caller: Full selection, direct edges, summaries, digest
-  Note over CLI,Caller: Read-only; no source or generated output is written
-```
+The [architecture guide](architecture.md#query-boundary) shows the read path, and
+[the operation lock](architecture.md#the-operation-lock) explains when a query exits 2 or 1.
 
 | Command                                                                                        | Required options | Result                                                                  |
 | ---------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
@@ -402,6 +443,33 @@ alone does not establish dependency. Other operations reject the flag.
 Its selected records are complete, while unselected endpoints appear only as one-hop summaries.
 The command does not recursively expand the perimeter.
 
+### Query response contract
+
+`node`, `neighbors`, `impact`, `anchors`, and `spec` documents conform to
+[`schemas/query-response.schema.json`](../schemas/query-response.schema.json), with one
+`oneOf` branch per operation; `context` documents conform to
+[`schemas/context-pack.schema.json`](../schemas/context-pack.schema.json). The envelope is
+`{schemaVersion: "1", query: {operation, id, history}, rootModelId, result, diagnostics}`;
+`impact` adds `query.includeRelationships: true` only when the flag was passed. `result` holds:
+
+| Operation   | `result` keys                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| `node`      | `node`: the full canonical record plus its product-relative `sourcePath`.                                        |
+| `neighbors` | `node` (summary), `incoming` and `outgoing`: arrays of `{edge, node}`, sorted by edge `id`.                      |
+| `impact`    | `source` (summary), `impacts`: array of `{depth, edge, node}`, breadth first; `depth` 1 is a direct dependent.   |
+| `anchors`   | `node`, `declaredAnchors`, `decisions`, `policies`, `generatedViews`, `verificationCommands`, `missingEvidence`. |
+| `spec`      | `root` (full Model record), `ownedDomains` (summaries), `generatedViews`, `verificationCommands`.                |
+
+A node summary is `{id, kind, name, sourcePath}`, with `name` null when the node declares
+none. An `edge` is the same object as in `generated/graph/model-graph.json`:
+`{id, from, to, kind, label, source, relationshipType, mode}`, where `kind` is `owns`,
+`requires`, `preserves`, `establishes`, `uses`, `guarantees`, or `relationship`, and
+`relationshipType`/`mode` are null except on `relationship` edges. Each `generatedViews` entry is
+`{path, freshness}` with `freshness` `fresh` or `stale`. When the ID names a split or retired
+Guarantee and `--history` was not passed, `node`, `neighbors`, `impact`, and `anchors` return
+`result: {lifecycleRedirect: {id, status, lifecycleDecision, successors}}` instead.
+`diagnostics` is reserved for non-fatal findings and is currently always empty.
+
 ## Install an agent skill
 
 ```text
@@ -414,7 +482,7 @@ installed layout and its own state. The command prints the exact command it will
 line, and then runs it in `--repo`:
 
 ```text
-npx --yes '--package=skills@^1.7.0' -- skills add <ddduck-package>/skills --skill '*' -y
+npx --yes '--package=skills@1.9.1' -- skills add <ddduck-package>/skills --skill '*' -y
 ```
 
 The bundled skills directory is resolved inside the installed ddduck package
@@ -425,7 +493,10 @@ prompts, because the command it applies has already been shown and confirmed her
 writes one canonical copy (by default `.agents/skills/<skill-name>/`) and symlinks it into the
 agent directories that exist in the project.
 
-`--package=` pins the delegated package so npx resolves it from the registry. Without it, npx
+`--package=` pins the delegated package to one exact version, so npx resolves that release from
+the registry and never a later one; npx keeps no lockfile or integrity for it, so a version bump
+is a reviewed ddduck change. The command also prints `skills CLI version: <version>` before the
+confirmation, so whoever answers `[y/n]` knows which release will run. Without `--package=`, npx
 resolves the bare name `skills` against `--repo`'s own `node_modules/.bin` first, so an unrelated
 binary under that generic name — a sibling package hoisted to a monorepo root, for example —
 would run instead of the CLI the printed command names. The `--` separator keeps npx from
@@ -456,103 +527,6 @@ ddduck doctor archify [--repo <repository-root>] [--json]
 ddduck export archify [--root <product-root>] [--out <directory>] [--open] [--json]
 ```
 
-These commands are always advertised by `--help`, including before installation.
-Help does not read the repository config or load an installed runtime. Existing
-commands work independently of Archify. After installation, the installer prints
-`Next: ddduck export archify --open`.
-
-This worktree trial downloads only the qualified source files from upstream commit
-`73aaa0696e8f72c232ea710e6fa94fd953f3e773`, whose package declares version 3.0.1.
-Integration version `0.1.0-experimental` identifies this ddduck adapter, separately
-from the upstream version. Each file is checked against a bundled SHA-256 manifest
-before installation and before export. No installation scripts run. The upstream
-MIT license is included. This trial does not use a published npm integration
-package or a globally installed agent skill.
-
-The runtime lives at `<repository>/.ddduck/tools/archify/runtime/`, with its pin in
-the adjacent `lock.json`. Commit the lock and ignore the runtime directory:
-
-```gitignore
-**/.ddduck/tools/archify/runtime/
-**/.ddduck/exports/
-```
-
-`--repo` defaults to the enclosing Git repository, or the current directory without
-Git. The directory must already exist. Installation asks for confirmation unless
-`--yes` is passed. Re-running installation reuses a valid copy offline, or repairs
-corrupted files using the same qualified revision. A failed download leaves the
-previous installation intact. Only the integration version qualified by this
-ddduck is accepted by `--version`; unsupported versions are rejected. An unrelated
-directory or incompatible lock is never replaced automatically.
-
-Interrupted installation/export trials retain their lock and any staging recovery
-directory. The next attempt reports the recorded owner PID and lock path. After
-confirming the owner has exited, preserve recovery directories and remove only the
-reported lock before retrying. Automatic stale-lock reclamation is deferred.
-
-`doctor archify` checks installation and integrity offline without executing the
-runtime. It exits 0 when ready, 1 otherwise, and offers the install command for a
-missing or corrupted installation. `--json` returns a single status object.
-
-Export resolves and validates the canonical product source, builds its graph in
-staging, and produces a complete grouped view, a Model overview with separate
-sublevel diagrams, and individual Domain views with external context. It does not
-require fresh canonical generated views or regenerate them. A missing or corrupted
-runtime fails with an install remedy and downloads nothing. Generation works
-offline after installation and uses ddduck's existing Graphviz WASM dependency;
-Chrome is needed only for browser verification, not generation.
-
-The default output is `<product-root>/.ddduck/exports/archify/`. `--out` resolves
-relative to the current directory and must remain inside the invoking repository.
-An existing directory is replaced only when its manifest identifies an atlas from
-this integration. Source validation or rendering failures preserve the previous
-atlas. The bundle includes a graph snapshot, source digest, view hashes and
-ddduck/integration/upstream identities. `--json` emits one result with `root`,
-`output`, `index` and `integration`. `--open` opens the resulting index in the system
-browser; an opening failure reports the already generated path. Browser menus
-provide SVG and PNG export. Publish the entire output directory so its relative
-HTML links remain valid.
-
-This is a static atlas: the grouped complete view does not collapse groups or
-replace them interactively with aggregated nodes. The complete view uses a
-compact two-dimensional layout with non-overlapping cards and Domain groups;
-Model summaries and Domain details retain their hierarchical layout as separate
-views. Release packaging and a supported-version upgrade
-policy remain follow-up work before advertising a stable integration.
-
-In the atlas index, **Show guarantees** switches the complete view between the
-full graph and a compact layout without Guarantee nodes or their incident
-connections. The node count and separate-view link follow the selection.
-Domain details retain their guarantees, and source files are never modified by
-this display control. **Model overview** shows only the Model, its Domains, and
-relationships projected between those Domains. UseCases remain in the complete
-graph and relevant Domain details; their participation in a guarantee does not
-assign them to a Domain.
-
-The passport displays the full node description in a wrapping text block before
-the relationship list, outside the metadata chips. Long descriptions can be
-scrolled within that block; canonical IDs remain compact metadata.
-
-Diagram cards show a short title and the canonical ID, with the full description
-reserved for the passport. A Guarantee without `name` shows only its ID on the
-card; add an optional `name` for a readable title and keep `statement` unchanged.
-Each view's JSON components expose `canonicalId`, `title`, and `description`,
-derived from the existing model fields without changing the source format.
-
-### Publishing the framework model
-
-This repository's [Model atlas workflow](../.github/workflows/pages.yml) exports
-`docs/ddd` and deploys the complete output directory to GitHub Pages on pushes to
-`main`, or a manual dispatch on `main`. Feature branches do not deploy. The build
-installs the qualified runtime explicitly and uses the same export command as
-users; a failed build does not replace the deployed site. Deployment uses the
-`github-pages` environment with Pages/OIDC permissions scoped to its deploy job.
-
-GitHub Pages must use **GitHub Actions** as its publishing source in repository
-**Settings → Pages**. The repository's **About → Website** points to
-`https://diegomarino.github.io/ddduck/`. The first deployment happens after this
-workflow and the exporter are integrated into `main`.
-
-Consumer repositories can reuse the workflow with their own `--root` and Website
-URL. Ordinary local export does not modify GitHub settings or publish a site.
-The workflow follows [GitHub's custom Pages deployment guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+These experimental commands install a verified Archify runtime, check it offline, and export
+the product as a static atlas of diagrams. Their installation, recovery, export, and atlas
+contracts are documented in [the Archify integration guide](archify.md).

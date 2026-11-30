@@ -17,6 +17,14 @@ Own the workflow for creating, reviewing, revising, and retiring model nodes.
 - `concept:decision-recording` - Decision Recording
 - `concept:model-node-lifecycle` - Model Node Lifecycle
 
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:coverage-gate` - Coverage Gate (owned by `domain:traceability`)
+- `concept:documentation-view` - Documentation View (owned by `domain:documentation`)
+- `concept:node-kind` - Node Kind (owned by `domain:metamodel`)
+
 #### Interfaces
 
 - None.
@@ -37,6 +45,14 @@ Own human-readable model views, explanations, and citations without owning struc
 - `concept:model-reference` - Model Reference
 - `concept:structural-claim` - Structural Claim
 - `concept:verified-model-view` - Verified Model View
+
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:canonical-model-node` - Canonical Model Node (owned by `domain:metamodel`)
+- `concept:lint-rule` - Lint Rule (owned by `domain:traceability`)
+- `concept:rule-spec` - Rule Spec (owned by `domain:traceability`)
 
 #### Interfaces
 
@@ -60,6 +76,14 @@ Define the kinds of nodes and edges that can exist in a ddduck model.
 - `concept:node-kind` - Node Kind
 - `concept:relationship` - Relationship
 
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:contextflow-project-json` - ContextFlow Project JSON (owned by `domain:visualization-export`)
+- `concept:coverage-gate` - Coverage Gate (owned by `domain:traceability`)
+- `concept:documentation-view` - Documentation View (owned by `domain:documentation`)
+
 #### Interfaces
 
 - None.
@@ -76,6 +100,18 @@ Own the executable tools that validate, assemble, and generate artifacts from th
 
 - `concept:command-output-contract` - Command Output Contract
 - `concept:quality-gate` - Quality Gate
+
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:contextflow-project-json` - ContextFlow Project JSON (owned by `domain:visualization-export`)
+- `concept:documentation-view` - Documentation View (owned by `domain:documentation`)
+- `concept:format-rule` - Format Rule (owned by `domain:traceability`)
+- `concept:guarantee` - Guarantee (owned by `domain:traceability`)
+- `concept:lint-rule` - Lint Rule (owned by `domain:traceability`)
+- `concept:node-kind` - Node Kind (owned by `domain:metamodel`)
+- `concept:rule-spec` - Rule Spec (owned by `domain:traceability`)
 
 #### Interfaces
 
@@ -102,6 +138,14 @@ Own the rules that prove model completeness, coherence, and guarantee lifecycle 
 - `concept:rule-spec` - Rule Spec
 - `concept:schema-validation` - Schema Validation
 
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:contextflow-project-json` - ContextFlow Project JSON (owned by `domain:visualization-export`)
+- `concept:documentation-view` - Documentation View (owned by `domain:documentation`)
+- `concept:node-kind` - Node Kind (owned by `domain:metamodel`)
+
 #### Interfaces
 
 - None.
@@ -118,6 +162,13 @@ Own generated exports that adapt canonical model data for external visualization
 #### Concepts
 
 - `concept:contextflow-project-json` - ContextFlow Project JSON
+
+#### Excluded concepts
+
+Explicitly not owned here; each is owned by another domain.
+
+- `concept:canonical-model-node` - Canonical Model Node (owned by `domain:metamodel`)
+- `concept:coverage-gate` - Coverage Gate (owned by `domain:traceability`)
 
 #### Interfaces
 
@@ -160,7 +211,7 @@ Show a reviewer what changed between independently valid versions of a Model and
 
 ## Relationships
 
-- `rel:authoring-workflow-metamodel`: `domain:authoring-workflow` -> `domain:metamodel` (`uses`) - Authoring Workflow creates and updates model nodes whose allowed kinds and edge rules are defined by Metamodel.
+- `rel:authoring-workflow-metamodel`: `domain:authoring-workflow` -> `domain:metamodel` (`writes`) - Authoring Workflow creates and updates model nodes whose allowed kinds and edge rules are defined by Metamodel.
 - `rel:documentation-metamodel`: `domain:documentation` -> `domain:metamodel` (`reads`) - Documentation reads canonical model node definitions when explaining structure, ownership, and relationships.
 - `rel:tooling-runtime-traceability`: `domain:tooling-runtime` -> `domain:traceability` (`executes`) - Tooling Runtime executes traceability checks and reports validation results for the canonical model.
 - `rel:traceability-documentation`: `domain:traceability` -> `domain:documentation` (`validates`) - Traceability validates that documentation references resolve and that verified views stay aligned with canonical model facts.

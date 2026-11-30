@@ -7,6 +7,8 @@ deciders:
   - name-or-role
 supersedes: []
 supersededBy:
+amends: []
+amendedBy: []
 related:
   useCases: []
   domains: []

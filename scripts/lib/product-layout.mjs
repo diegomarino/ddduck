@@ -54,7 +54,7 @@ export function loadProductNodes(layout) {
     const source = readFileSync(filePath);
     const node = parseYamlMapping(filePath, source.toString("utf8"));
     if (nodes.has(node.id)) {
-      throw new Error(`duplicate model node ${node.id}`);
+      throw new Error(`duplicate model node ${node.id} in ${nodeFiles.get(node.id)} and ${filePath}`);
     }
     nodes.set(node.id, node);
     nodeFiles.set(node.id, filePath);

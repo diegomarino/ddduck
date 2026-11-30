@@ -866,10 +866,10 @@
       "from": "domain:authoring-workflow",
       "to": "domain:metamodel",
       "kind": "relationship",
-      "label": "uses",
+      "label": "writes",
       "source": "rel:authoring-workflow-metamodel",
-      "relationshipType": "uses",
-      "mode": "canonical-yaml-write"
+      "relationshipType": "writes",
+      "mode": "source-write"
     },
     {
       "id": "rel:documentation-metamodel",
@@ -879,7 +879,7 @@
       "label": "reads",
       "source": "rel:documentation-metamodel",
       "relationshipType": "reads",
-      "mode": "verified-view"
+      "mode": "derived-output"
     },
     {
       "id": "rel:tooling-runtime-traceability",
@@ -889,7 +889,7 @@
       "label": "executes",
       "source": "rel:tooling-runtime-traceability",
       "relationshipType": "executes",
-      "mode": "checker-runtime"
+      "mode": "verification"
     },
     {
       "id": "rel:traceability-documentation",
@@ -899,7 +899,7 @@
       "label": "validates",
       "source": "rel:traceability-documentation",
       "relationshipType": "validates",
-      "mode": "documentation-check"
+      "mode": "verification"
     },
     {
       "id": "rel:traceability-metamodel",
@@ -909,7 +909,7 @@
       "label": "validates",
       "source": "rel:traceability-metamodel",
       "relationshipType": "validates",
-      "mode": "graph-read"
+      "mode": "verification"
     },
     {
       "id": "rel:visualization-export-metamodel",
@@ -919,7 +919,7 @@
       "label": "reads",
       "source": "rel:visualization-export-metamodel",
       "relationshipType": "reads",
-      "mode": "generated-export"
+      "mode": "derived-output"
     }
   ]
 }

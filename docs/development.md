@@ -1,7 +1,8 @@
 # Development
 
 This guide is the framework maintainer surface: the working gate, the agent-readiness evals,
-the revision-scoped FR-to-code audits, and the framework contracts. Consumer-facing command
+the revision-scoped FR-to-code audits, the framework contracts, and publishing the framework
+model. Consumer-facing command
 contracts live in [the CLI reference](cli.md).
 
 `scripts/` holds only the published runtime: everything in it is reachable from the
@@ -117,8 +118,31 @@ its report alone does not prove the running endpoint excludes archived members. 
 not parse a delivery grammar, infer missing evidence, or read a working tree instead of the
 declared revision.
 
+## Self-model and decisions
+
+ddduck models itself in `docs/ddd/`: the [self-model guide](ddd/model/README.md) describes its
+layout and validation, and the [decision index](ddd/decisions/README.md) lists ddduck's own
+ADRs and the rules for writing them.
+
 ## Framework contracts
 
 Global `PolicySpec` declarations live in `policies/`, outside any product graph, and are
 validated against the framework policy schema. They are loaded by the checker but never
 rendered as product nodes.
+
+## Publishing the framework model
+
+This repository's [Model atlas workflow](../.github/workflows/pages.yml) exports
+`docs/ddd` and deploys the complete output directory to GitHub Pages on pushes to
+`main`, or a manual dispatch on `main`. Feature branches do not deploy. The build
+installs the qualified runtime explicitly and uses the same export command as
+users ([the Archify integration guide](archify.md)); a failed build does not replace the deployed site. Deployment uses the
+`github-pages` environment with Pages/OIDC permissions scoped to its deploy job.
+
+GitHub Pages must use **GitHub Actions** as its publishing source in repository
+**Settings → Pages**. The repository's **About → Website** points to
+`https://diegomarino.github.io/ddduck/`.
+
+Consumer repositories can reuse the workflow with their own `--root` and Website
+URL. Ordinary local export does not modify GitHub settings or publish a site.
+The workflow follows [GitHub's custom Pages deployment guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).

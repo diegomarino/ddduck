@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { URL } from "node:url";
@@ -199,6 +199,7 @@ test("refuses busy and interrupted roots without reclaiming state", (context) =>
     (error) => error.exitCode === 2 && Boolean(error.nextAction),
   );
   writeFileSync(lock, "unknown\n");
+  utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   assert.throws(
     () => compareProductRoots(afterRoot, beforeRoot),
     (error) => {

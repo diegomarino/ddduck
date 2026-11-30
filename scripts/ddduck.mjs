@@ -40,7 +40,7 @@ import {
 } from "./lib/product-operation.mjs";
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
 import { initStagingPrefix, resolveProductRoot } from "./lib/product-root-resolver.mjs";
-import { resolveInitInput } from "./lib/init-input.mjs";
+import { occupiedDestinationError, resolveInitInput } from "./lib/init-input.mjs";
 import { shellQuote } from "./lib/context-pack.mjs";
 import { findRepositoryRoot, loadDdduckConfig, writeInitConfigIfAbsent } from "./lib/ddduck-config.mjs";
 import { delegateSkillInstall } from "./lib/skill-delegation.mjs";
@@ -54,7 +54,7 @@ import {
   renderHelp,
   writeCliError,
 } from "./lib/cli-contract.mjs";
-import { buildAuthoringPlan } from "./lib/product-authoring.mjs";
+import { buildAuthoringPlan, unknownDomainMessage } from "./lib/product-authoring.mjs";
 import { parseYamlMapping } from "./lib/product-layout.mjs";
 import { compareProductRoots, renderProductDiff } from "./lib/product-diff.mjs";
 
@@ -77,6 +77,11 @@ const topLevelCommands = [
   "--version",
 ];
 
+// Every `create` kind; guarantee goes through the lifecycle path instead.
+const createKinds = ["domain", "concept", "use-case", "relationship", "interface", "guarantee"];
+// Kinds created from a complete user-written canonical YAML file.
+const fileCreateKinds = { "use-case": "UseCase", relationship: "Relationship", interface: "DomainInterface" };
+
 const cliArgs = process.argv.slice(2);
 
 try {
@@ -95,6 +100,11 @@ async function run(args) {
   if (args.length === 0 || (args.length === 1 && isHelpRequest(args))) {
     process.stdout.write(renderHelp());
     return;
+  }
+  // `ddduck --help <command> ...` (or -h) asks for that command's help page.
+  if (isHelpRequest(args.slice(0, 1))) {
+    const rest = args.slice(1);
+    return run(isHelpRequest(rest.slice(0, 1)) ? rest : [...rest, "--help"]);
   }
   const [rawCommand, ...commandArgs] = args;
   // -v is the only short alias in the contract; normalizing it here keeps the
@@ -143,6 +153,11 @@ async function run(args) {
       options: { base: { value: true }, root: { value: true }, json: { value: false } },
     });
     const base = requiredOption(options, "base", "diff requires --base <previous-product-root>");
+    if (!existsSync(base)) {
+      throw new CliUsageError(`diff --base ${base} does not exist`, {
+        nextAction: "Pass --base <previous-product-root> naming an existing product root, and retry.",
+      });
+    }
     const root = resolveProductRoot({ explicitRoot: options.root });
     const report = compareProductRoots(path.resolve(base), root);
     process.stdout.write(`${options.json ? JSON.stringify(report) : renderProductDiff(report)}\n`);
@@ -152,7 +167,7 @@ async function run(args) {
     await install(commandArgs);
     return;
   }
-  if (command === "create" && ["domain", "concept", "use-case"].includes(commandArgs[0])) {
+  if (command === "create" && helpSubject(commandArgs) !== "guarantee") {
     createNode(commandArgs);
     return;
   }
@@ -227,11 +242,11 @@ async function install(args) {
  * @returns {Promise<{result: object, json: boolean}>} The operation result and whether --json was requested.
  */
 async function initialize(args) {
-  const { destination, productId, name, json } = await resolveInitInput(args);
+  const { destination, destinationSource, productId, name, json } = await resolveInitInput(args);
 
   mkdirSync(path.dirname(destination), { recursive: true });
   if (existsSync(destination) && readdirSync(destination).length > 0) {
-    throw new Error(`Refusing to initialize non-empty directory ${destination}`);
+    throw occupiedDestinationError(destinationSource);
   }
 
   // Stage names embed the destination so concurrent inits to sibling
@@ -247,6 +262,10 @@ async function initialize(args) {
     rmSync(path.join(path.dirname(destination), entry), { recursive: true, force: true });
   }
   const stagingRoot = mkdtempSync(path.join(path.dirname(destination), `${destinationStagePrefix}${process.pid}-`));
+  // Replacing the current directory (`ddduck init .`) would strand the invoking
+  // shell in a deleted directory, so that destination is filled in place.
+  const publishInPlace = existsSync(destination) && realpathSync(destination) === realpathSync(process.cwd());
+  let publishedEntries = [];
   let config;
   try {
     for (const directory of ["domains", "concepts", "relationships", "use-cases", "interfaces", "guarantees"]) {
@@ -265,8 +284,12 @@ async function initialize(args) {
     });
     refreshDerivedOutput(stagingRoot);
     try {
-      if (existsSync(destination)) rmdirSync(destination);
-      renameSync(stagingRoot, destination);
+      if (publishInPlace) {
+        publishedEntries = moveStagedEntries(stagingRoot, destination);
+      } else {
+        if (existsSync(destination)) rmdirSync(destination);
+        renameSync(stagingRoot, destination);
+      }
     } catch (error) {
       // A concurrent init to the same destination can publish between the
       // emptiness check above and this rename; name the collision instead of
@@ -284,8 +307,10 @@ async function initialize(args) {
       // Writing the config is the final publish step. If it fails (for example the
       // config directory is not writable), roll back the
       // freshly published product directory so a corrected retry is not refused
-      // by the non-empty-directory guard above.
-      rmSync(destination, { recursive: true, force: true });
+      // by the non-empty-directory guard above. A destination that is the
+      // current directory is kept and only the published entries are removed.
+      if (publishInPlace) removeEntries(destination, publishedEntries);
+      else rmSync(destination, { recursive: true, force: true });
       throw error;
     }
   } finally {
@@ -345,6 +370,7 @@ function executeChecker(args) {
       root: { value: true },
       base: { value: true },
       "docs-root": { value: true, repeatable: true },
+      "docs-exclude": { value: true, repeatable: true },
       "source-only": { value: false },
     },
   });
@@ -358,6 +384,12 @@ function executeChecker(args) {
   const checkerArgs = [path.join(frameworkRoot, "scripts", "check-model.mjs"), "--root", root];
   if (options.base) checkerArgs.push("--base", path.resolve(options.base));
   for (const docsRoot of options["docs-root"]) checkerArgs.push("--docs-root", path.resolve(docsRoot));
+  for (const excluded of options["docs-exclude"]) {
+    if (!existsSync(path.resolve(excluded))) {
+      process.stderr.write(`Warning: --docs-exclude ${excluded} does not exist; it excludes nothing.\n`);
+    }
+    checkerArgs.push("--docs-exclude", path.resolve(excluded));
+  }
   if (options["source-only"]) checkerArgs.push("--source-only");
   const result = spawnSync(process.execPath, checkerArgs, {
     encoding: "utf8",
@@ -369,7 +401,18 @@ function executeChecker(args) {
   if (result.status !== 0) {
     const diagnostic = result.stderr.trim();
     if (!diagnostic) throw new CliUsageError(`Validation failed for ${root}`);
-    throw validationFailureError(root, diagnostic.split("\n"));
+    throw validationFailureError(root, diagnostic.split("\n"), { check: true });
+  }
+  // Leftover interrupted-operation state fails every check mode, --source-only
+  // included: it only skips the generated-view freshness checks.
+  const leftover = findLeftoverOperationState(root);
+  if (leftover) {
+    throw new CliUsageError(
+      `Validation failed for ${root}: an interrupted ddduck operation left ${leftover.entries.join(", ")}`,
+      {
+        nextAction: `Run ddduck generate --root ${root} to reclaim the interrupted operation state, then re-run ddduck check.`,
+      },
+    );
   }
   if (options["source-only"]) return;
   try {
@@ -400,15 +443,6 @@ function executeChecker(args) {
       nextAction: `Run ddduck generate --root ${root}, then re-run ddduck check.`,
     });
   }
-  const leftover = findLeftoverOperationState(root);
-  if (leftover) {
-    throw new CliUsageError(
-      `Validation failed for ${root}: an interrupted ddduck operation left ${leftover.entries.join(", ")}`,
-      {
-        nextAction: `Run ddduck generate --root ${root} to reclaim the interrupted operation state, then re-run ddduck check.`,
-      },
-    );
-  }
 }
 
 /**
@@ -428,35 +462,67 @@ function generate(args) {
 }
 
 function createNode(args) {
-  const kind = args[0];
+  const kind = helpSubject(args);
+  if (!createKinds.includes(kind)) {
+    throw new CliUsageError(
+      `${kind === undefined ? "create requires a kind" : `Unknown create kind ${JSON.stringify(kind)}`}; supported kinds: ${createKinds.join(", ")}`,
+      { nextAction: "Run ddduck create --help for the usage of each kind, and retry." },
+    );
+  }
   const shared = { root: { value: true }, json: { value: false } };
-  const fields =
-    kind === "use-case"
-      ? { file: { value: true } }
-      : {
-          id: { value: true },
-          name: { value: true },
-          purpose: { value: true },
-          ...(kind === "concept" ? { owner: { value: true } } : {}),
-        };
-  const { options } = parseCommandArgs(args, {
-    positionals: { min: 1, max: 1 },
-    options: { ...shared, ...fields },
-  });
+  const fileKind = fileCreateKinds[kind];
+  const fields = fileKind
+    ? { file: { value: true } }
+    : {
+        id: { value: true },
+        name: { value: true },
+        purpose: { value: true },
+        ...(kind === "concept" ? { owner: { value: true } } : {}),
+      };
+  let options;
+  try {
+    ({ options } = parseCommandArgs(args, { positionals: { min: 1, max: 1 }, options: { ...shared, ...fields } }));
+  } catch (error) {
+    if (fileKind && error instanceof CliUsageError && error.message.startsWith("Unknown option")) {
+      error.message += `; create ${kind} reads one complete ${fileKind} YAML file: ddduck create ${kind} --file <yaml-file>`;
+    }
+    throw error;
+  }
   const required = (field) => requiredOption(options, field, `create ${kind} requires --${field} <value>`);
-  const request =
-    kind === "use-case"
-      ? { kind: "UseCase", node: parseYamlMapping(path.resolve(required("file"))) }
-      : {
-          kind: kind === "domain" ? "Domain" : "Concept",
-          id: required("id"),
-          name: required("name"),
-          purpose: required("purpose"),
-          ...(kind === "concept" ? { ownerDomain: required("owner") } : {}),
-        };
+  const request = fileKind
+    ? { kind: fileKind, node: readCreateFile(kind, required("file")) }
+    : {
+        kind: kind === "domain" ? "Domain" : "Concept",
+        id: required("id"),
+        name: required("name"),
+        purpose: required("purpose"),
+        ...(kind === "concept" ? { ownerDomain: required("owner") } : {}),
+      };
   const root = resolveProductRoot({ explicitRoot: options.root });
-  const result = runProductOperation({ root, transform: (snapshot) => buildAuthoringPlan(snapshot, request) });
+  const result = runProductOperation({
+    root,
+    transform: (snapshot) => {
+      const plan = buildAuthoringPlan(snapshot, request);
+      // The new canonical file is never published on failure: its diagnostics
+      // must name the file the user wrote.
+      return fileKind ? { ...plan, sourceFiles: { [plan.replacements[0].path]: options.file } } : plan;
+    },
+  });
   writeProductOperationResult(result, options.json);
+}
+
+function readCreateFile(kind, file) {
+  if (!existsSync(file) || !statSync(file).isFile()) {
+    throw new CliUsageError(`create ${kind} --file ${file} does not exist or is not a file`, {
+      nextAction: `Pass --file <path to a complete ${fileCreateKinds[kind]} YAML file> and retry.`,
+    });
+  }
+  try {
+    return parseYamlMapping(path.resolve(file));
+  } catch (error) {
+    error.nextAction ??= `Fix ${file}, then retry.`;
+    throw error;
+  }
 }
 
 /**
@@ -474,6 +540,8 @@ function transitionGuarantee(command, args) {
       classification: { value: true },
       owner: { value: true },
       statement: { value: true },
+      id: { value: true },
+      "allow-duplicate": { value: false },
       root: { value: true },
       json: { value: false },
     },
@@ -483,7 +551,7 @@ function transitionGuarantee(command, args) {
   };
   const positionalSyntax = {
     create:
-      "ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> --owner <domain-id> --statement <text>",
+      "ddduck create guarantee --origin <origin> --classification <invariant|acceptance-criterion> --owner <domain-id> --statement <text> [--id <guarantee-id>] [--allow-duplicate]",
     move: "ddduck move guarantee <guarantee-id> --to <domain-id>",
     split: "ddduck split guarantee <guarantee-id> --into <successor-id,successor-id> --decision ADR-NNN",
     retire: "ddduck retire guarantee <guarantee-id> --decision ADR-NNN",
@@ -521,7 +589,7 @@ function requireRegisteredDecision(root, decision, command) {
   throw new CliUsageError(
     `${command} requires a registered decision ${decision}: no decisions/${decision}-*.md found in ${root}`,
     {
-      nextAction: `Create ${path.join(root, "decisions", `${decision}-<slug>.md`)} recording the decision, then retry.`,
+      nextAction: `Create ${path.join(root, "decisions", `${decision}-<slug>.md`)} recording the decision (template: ${path.join(frameworkRoot, "docs", "templates", "decision-record.md")}), then retry.`,
     },
   );
 }
@@ -605,6 +673,38 @@ function createGuarantee(snapshot, options) {
   requireDomain(snapshot, ownerDomain);
 
   const prefix = `${origin}-${classificationPrefix}-`;
+  // Creation must be safe to retry: an explicit --id is refused once taken, and
+  // without one an identical active guarantee is refused unless the caller
+  // asks for a duplicate.
+  if (options.id !== undefined) {
+    if (!new RegExp(`^${prefix}[0-9]{2,}$`).test(options.id)) {
+      throw new CliUsageError(
+        `Invalid guarantee ID ${JSON.stringify(options.id)}; with --origin ${origin} and --classification ${classification}, --id must be ${prefix}<NN> (for example ${prefix}01)`,
+      );
+    }
+    if (snapshot.nodes.some((node) => node.id === options.id)) {
+      throw new CliUsageError(`Guarantee ${options.id} already exists`, {
+        nextAction: `If an earlier create of ${options.id} succeeded, keep it; otherwise pass an unused --id and retry.`,
+      });
+    }
+  } else if (!options["allow-duplicate"]) {
+    const duplicate = snapshot.nodes.find(
+      (node) =>
+        node.kind === "Guarantee" &&
+        node.status === "active" &&
+        node.ownerDomain === ownerDomain &&
+        node.classification === classification &&
+        node.statement === statement,
+    );
+    if (duplicate) {
+      throw new CliUsageError(
+        `Active guarantee ${duplicate.id} already has this owner, classification, and statement; nothing was created`,
+        {
+          nextAction: `Keep ${duplicate.id} if an earlier create succeeded; pass --allow-duplicate to create another anyway.`,
+        },
+      );
+    }
+  }
   const serial =
     Math.max(
       0,
@@ -613,7 +713,7 @@ function createGuarantee(snapshot, options) {
         return match ? [Number(match[1])] : [];
       }),
     ) + 1;
-  const id = `${prefix}${String(serial).padStart(2, "0")}`;
+  const id = options.id ?? `${prefix}${String(serial).padStart(2, "0")}`;
   const fileName = `${id.toLowerCase()}.yaml`;
   const model = requireModel(snapshot);
   const guarantee = {
@@ -721,15 +821,7 @@ function requireGuarantee(snapshot, id) {
 
 function requireDomain(snapshot, id) {
   const node = snapshot.nodes.find((candidate) => candidate.id === id);
-  if (!node || node.kind !== "Domain") {
-    const known = snapshot.nodes
-      .filter((candidate) => candidate.kind === "Domain")
-      .map((candidate) => candidate.id)
-      .sort();
-    throw new Error(
-      `Unknown domain ${id}; domain IDs use the domain: prefix${known.length > 0 ? `; known domains: ${known.join(", ")}` : ""}`,
-    );
-  }
+  if (!node || node.kind !== "Domain") throw new Error(unknownDomainMessage(snapshot, id));
   return node;
 }
 
@@ -740,7 +832,11 @@ function requiredOption(options, name, message) {
 
 function requiredDecision(options, command) {
   const decision = requiredOption(options, "decision", `${command} requires --decision ADR-NNN`);
-  if (!/^ADR-[0-9]{3}$/.test(decision)) throw new Error(`${command} requires --decision ADR-NNN`);
+  if (!/^ADR-[0-9]{3}$/.test(decision)) {
+    throw new CliUsageError(
+      `Invalid --decision ${JSON.stringify(decision)}; expected ADR-NNN with three digits (for example ADR-001)`,
+    );
+  }
   return decision;
 }
 
@@ -765,6 +861,42 @@ function renderModelGraphSvg(root) {
 
 function writeYaml(filePath, value) {
   writeFileSync(filePath, stringify(value));
+}
+
+/**
+ * Publish a staged init into an existing empty destination by moving its
+ * entries, keeping the destination directory itself (and every process whose
+ * working directory it is) intact. model/ moves first: renaming a non-empty
+ * directory onto the one a concurrent init already published fails, which
+ * makes it the claim. product.yaml moves last, so an interrupted move never
+ * leaves a directory with the shape of a product root. A failure after the
+ * claim removes the entries this call already moved.
+ * @param {string} stagingRoot - Fully built staging directory.
+ * @param {string} destination - Existing empty destination directory.
+ * @returns {string[]} The entry names moved into the destination.
+ */
+function moveStagedEntries(stagingRoot, destination) {
+  const staged = readdirSync(stagingRoot);
+  const order = [
+    "model",
+    ...staged.filter((entry) => entry !== "model" && entry !== "product.yaml").sort(),
+    "product.yaml",
+  ];
+  const moved = [];
+  try {
+    for (const entry of order) {
+      renameSync(path.join(stagingRoot, entry), path.join(destination, entry));
+      moved.push(entry);
+    }
+  } catch (error) {
+    removeEntries(destination, moved);
+    throw error;
+  }
+  return moved;
+}
+
+function removeEntries(directory, entries) {
+  for (const entry of entries) rmSync(path.join(directory, entry), { recursive: true, force: true });
 }
 
 /**

@@ -61,7 +61,7 @@ decision to model them.
 ### Guarantee lifecycle
 
 Guarantee IDs are stable. An active Guarantee can be moved, split into existing active
-successors, or retired only when an ADR authorizes that lifecycle transition. Use cases and
+successors, or retired only when an ADR authorizes that lifecycle transition. Use cases,
 interfaces, and relationships cannot retain references to non-effective Guarantees.
 
 ```mermaid
@@ -69,7 +69,7 @@ flowchart LR
   Active -->|move; preserve ID and prior owner| Active
   Active -->|split; active successors and ADR-NNN| Split
   Active -->|retire; ADR-NNN| Retired
-  Reference[Active UseCase and DomainInterface references] -. block .-> Split
+  Reference[Active UseCase, DomainInterface, and Relationship references] -. block .-> Split
   Reference -. block .-> Retired
 ```
 
@@ -98,7 +98,8 @@ per target and record the shared rule once, as an invariant Guarantee that every
 lists in `guarantees`:
 
 ```yaml
-# model/relationships/party-is-person.yaml
+# Fragment of model/relationships/party-is-person.yaml: other required fields omitted.
+# The model reference shows a complete Relationship record.
 kind: Relationship
 id: rel:party-is-person
 from: concept:party
@@ -116,8 +117,9 @@ models an exactly-one field and an any-number field this way.
 ## Decisions and evidence
 
 Decision records live in `decisions/` and use the `ADR-NNN-*.md` filename convention.
-Nodes may cite decisions. Interfaces may also declare evidence anchors with a product-relative
-path, anchor name, and role (`source`, `decision`, or `verification`). The checker rejects an
+Nodes may cite decisions. Interfaces, UseCases, and Guarantees may also declare evidence
+anchors with a product-relative path, anchor name, and role (`source`, `decision`, or
+`verification`); `ddduck query anchors` reports which roles each of them still lacks. The checker rejects an
 anchor that escapes the selected product root or does not resolve to a regular file.
 
 ## Derived views and validation
