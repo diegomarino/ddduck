@@ -99,6 +99,22 @@ export function isHelpRequest(args) {
 }
 
 /**
+ * The first positional argument (the help subject, such as `archify` in
+ * `install --repo <dir> archify --help`), skipping options and their values
+ * with the same rules as isHelpRequest.
+ * @param {string[]} args - Arguments after the command word.
+ * @returns {string | undefined} The subject, or undefined when there is none.
+ */
+export function helpSubject(args) {
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (expectsValue(argument)) index += 1;
+    else if (!argument.startsWith("-")) return argument;
+  }
+  return undefined;
+}
+
+/**
  * Whether an argument is an option that consumes the next argument as its value.
  * @param {string | undefined} argument - The argument before a candidate `-h`.
  * @returns {boolean} True for `--option` without `=` that is not boolean.

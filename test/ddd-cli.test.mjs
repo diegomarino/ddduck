@@ -83,6 +83,18 @@ test("-h passed as an option value is the value, not a help request", () => {
   }
 });
 
+test("subject help finds the subject after leading options", () => {
+  for (const [args, focused] of [
+    [["install", "--repo", root, "archify", "--help"], "Usage: ddduck install archify"],
+    [["query", "--root", root, "impact", "-h"], "Usage: ddduck query impact"],
+    [["create", "--json", "domain", "--help"], "Usage: ddduck create domain"],
+  ]) {
+    const result = runDdd(args);
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    assert.ok(result.stdout.startsWith(focused), `${args.join(" ")} printed:\n${result.stdout}`);
+  }
+});
+
 test("-h after a boolean option is still a help request", () => {
   const result = runDdd(["check", "--source-only", "-h"]);
   assert.equal(result.status, 0, result.stderr);

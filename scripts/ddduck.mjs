@@ -46,7 +46,14 @@ import { findRepositoryRoot, loadDdduckConfig, writeInitConfigIfAbsent } from ".
 import { delegateSkillInstall } from "./lib/skill-delegation.mjs";
 import { updateCli } from "./lib/update-cli.mjs";
 import { runQuery } from "./query-model.mjs";
-import { CliUsageError, isHelpRequest, parseCommandArgs, renderHelp, writeCliError } from "./lib/cli-contract.mjs";
+import {
+  CliUsageError,
+  helpSubject,
+  isHelpRequest,
+  parseCommandArgs,
+  renderHelp,
+  writeCliError,
+} from "./lib/cli-contract.mjs";
 import { buildAuthoringPlan } from "./lib/product-authoring.mjs";
 import { parseYamlMapping } from "./lib/product-layout.mjs";
 import { compareProductRoots, renderProductDiff } from "./lib/product-diff.mjs";
@@ -97,7 +104,7 @@ async function run(args) {
     throw new CliUsageError(`Unknown command ${command ?? "(missing)"}`);
   }
   if (isHelpRequest(commandArgs)) {
-    process.stdout.write(renderHelp(command, commandArgs[0]));
+    process.stdout.write(renderHelp(command, helpSubject(commandArgs)));
     return;
   }
   if (command === "--version") {
