@@ -39,7 +39,7 @@ import {
   validationFailureError,
 } from "./lib/product-operation.mjs";
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
-import { initStagingPrefix, resolveProductRoot } from "./lib/product-root-resolver.mjs";
+import { initStagingPrefix, resolveProductRoot, resolveRepositoryRoot } from "./lib/product-root-resolver.mjs";
 import { occupiedDestinationError, resolveInitInput } from "./lib/init-input.mjs";
 import { shellQuote } from "./lib/context-pack.mjs";
 import { findRepositoryRoot, loadDdduckConfig, writeInitConfigIfAbsent } from "./lib/ddduck-config.mjs";
@@ -906,11 +906,13 @@ function removeEntries(directory, entries) {
  * @returns {{configPath: string, repositoryRoot: string, created: boolean}} Where the config lives and whether it was created.
  */
 function writeConfigIfAbsent(destination) {
-  const repositoryRoot = findRepositoryRoot(destination);
+  // Outside Git an ancestor config marks the repository root, so init keeps
+  // that config instead of writing a second one inside the destination.
+  const repositoryRoot = resolveRepositoryRoot(destination);
   const relativeProductRoot = path.relative(repositoryRoot, destination).split(path.sep).join("/");
-  // findRepositoryRoot falls back to the destination itself when no enclosing
-  // .git exists, which makes the relative path empty; "." keeps productRoot
-  // a valid non-empty string that still resolves to the same directory.
+  // Without .git or an ancestor config the repository root falls back to the
+  // destination itself, which makes the relative path empty; "." keeps
+  // productRoot a valid non-empty string that still resolves to the same directory.
   return writeInitConfigIfAbsent(repositoryRoot, relativeProductRoot === "" ? "." : relativeProductRoot);
 }
 
