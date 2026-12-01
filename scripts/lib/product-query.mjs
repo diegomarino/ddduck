@@ -17,13 +17,12 @@ import { buildModelOverview } from "../generate-docs.mjs";
 import { buildModelGraph, buildModelGraphOutputs } from "../generate-graph.mjs";
 import { shellQuote, sourceDigestFromSources, unknownModelNodeError } from "./context-pack.mjs";
 import { detectProductLayout, loadProductNodes } from "./product-layout.mjs";
-import { assertProductNotBusy, findLeftoverOperationState, generatedPaths } from "./product-operation.mjs";
+import { assertProductNotBusy, findLeftoverOperationState, staticGeneratedPaths } from "./product-operation.mjs";
 
 const impactEdgeKinds = new Set(["owns", "requires", "preserves", "establishes", "uses", "guarantees"]);
 // Only these kinds accept an `evidence` field in their schemas, so source and
 // verification anchors may only be demanded of them.
 const evidenceAnchorKinds = new Set(["DomainInterface", "UseCase", "Guarantee"]);
-const svgViewPath = "generated/graph/model-graph.svg";
 const svgCheckerScript = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -318,28 +317,28 @@ function generatedViews(product) {
     ["generated/graph/model-graph.json", outputs.json],
     ["generated/graph/model-graph.ndjson", outputs.ndjson],
   ]);
-  return generatedPaths.map((relativePath) => ({
-    path: relativePath,
-    freshness:
-      relativePath === svgViewPath
-        ? svgViewFreshness(product.root)
-        : readGeneratedView(product.root, relativePath) === expectedByPath.get(relativePath)
-          ? "fresh"
-          : "stale",
-  }));
+  return [
+    ...staticGeneratedPaths.map((relativePath) => ({
+      path: relativePath,
+      freshness: readGeneratedView(product.root, relativePath) === expectedByPath.get(relativePath) ? "fresh" : "stale",
+    })),
+    ...graphViewFreshness(product.root),
+  ];
 }
 
-// The canonical SVG is rendered by the async Graphviz WASM engine, so its
-// freshness is checked in a child process to keep queries synchronous
-// (mirrors the check and generate subprocesses).
-function svgViewFreshness(root) {
-  const result = spawnSync(process.execPath, [svgCheckerScript, "--root", root], { encoding: "utf8" });
+// The SVG graph views are rendered by the async Graphviz WASM engine, so their
+// freshness is read from a child process to keep queries synchronous (mirrors
+// the check and generate subprocesses). It lists every expected view, then any
+// view file the model no longer calls for, as stale.
+function graphViewFreshness(root) {
+  const result = spawnSync(process.execPath, [svgCheckerScript, "--root", root, "--json"], { encoding: "utf8" });
   if (result.error) {
     throw new Error(`Failed to run the model graph SVG check for ${root}: ${result.error.message}`);
   }
-  if (result.status === 0) return "fresh";
-  if (/missing or stale/.test(result.stderr ?? "")) return "stale";
-  throw new Error(`Failed to run the model graph SVG check for ${root}: ${(result.stderr ?? "").trim()}`);
+  if (result.status !== 0) {
+    throw new Error(`Failed to run the model graph SVG check for ${root}: ${(result.stderr ?? "").trim()}`);
+  }
+  return JSON.parse(result.stdout);
 }
 
 function readGeneratedView(root, relativePath) {

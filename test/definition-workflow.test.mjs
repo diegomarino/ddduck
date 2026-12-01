@@ -37,7 +37,11 @@ test("relay walkthrough reads fresh views and composes review context without ch
   const before = snapshotFiles(exampleRoot);
   const spec = query("spec");
   assert.equal(spec.rootModelId, "model:relay-learning");
-  assert.equal(spec.result.generatedViews.length, 4);
+  // Three fixed views, the domain map, and one view for the relay domain.
+  assert.deepEqual(spec.result.generatedViews.map(({ path: viewPath }) => viewPath).slice(3), [
+    "generated/graph/domain-map.svg",
+    "generated/graph/domains/relay.svg",
+  ]);
   assert.ok(spec.result.generatedViews.every(({ freshness }) => freshness === "fresh"));
 
   const impact = query("impact", "RELAY-INV-01");

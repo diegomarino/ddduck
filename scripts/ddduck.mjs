@@ -32,8 +32,8 @@ import { checkGeneratedDocs } from "./check-generated-docs.mjs";
 import { checkGeneratedGraph } from "./check-generated-graph.mjs";
 import {
   assertProductNotBusy,
+  expectedGeneratedPaths,
   findLeftoverOperationState,
-  generatedPaths,
   isProcessAlive,
   runProductOperation,
   validationFailureError,
@@ -324,7 +324,7 @@ async function initialize(args) {
       root: realpathSync(destination),
       affectedIds: [productId],
       canonicalPaths: ["product.yaml"],
-      generatedPaths: [...generatedPaths],
+      generatedPaths: expectedGeneratedPaths(realpathSync(destination)),
       ...(config.created ? { configPath: config.configPath } : {}),
     },
   };
@@ -438,7 +438,7 @@ function executeChecker(args) {
     // the remedy appears exactly once, in the Next: line below.
     const diagnostic =
       (svgCheck.stderr || "").trim().replace(/; run ddduck generate --root [^\n]*/g, "") ||
-      "generated/graph/model-graph.svg is missing or stale";
+      "the SVG graph views are missing or stale";
     throw new CliUsageError(`Validation failed for ${root}: ${diagnostic}`, {
       nextAction: `Run ddduck generate --root ${root}, then re-run ddduck check.`,
     });
@@ -596,7 +596,7 @@ function requireRegisteredDecision(root, decision, command) {
 
 /**
  * Print an operation result as text (a path summary for init) or one JSON object.
- * @param {{operation: string, root: string, affectedIds: string[], canonicalPaths: string[], generatedPaths: string[], configPath?: string}} result - Result from the operation runner or init.
+ * @param {{operation: string, root: string, affectedIds: string[], canonicalPaths: string[], generatedPaths: string[], removedGeneratedPaths?: string[], configPath?: string}} result - Result from the operation runner or init.
  * @param {boolean} json - Emit JSON instead of the text form.
  * @returns {void}
  */
@@ -619,8 +619,20 @@ function writeProductOperationResult(result, json) {
   const affected = result.affectedIds.length > 0 ? ` ${result.affectedIds.join(", ")}` : "";
   const canonical = result.canonicalPaths.length > 0 ? result.canonicalPaths.join(", ") : "none";
   const config = result.configPath ? `; config: ${result.configPath} (created)` : "";
+  const removed = result.removedGeneratedPaths?.length ? `; removed: ${result.removedGeneratedPaths.join(", ")}` : "";
   process.stdout.write(
-    `${result.operation}${affected} in ${result.root}; canonical: ${canonical}; generated: ${result.generatedPaths.join(", ")}${config}\n`,
+    `${result.operation}${affected} in ${result.root}; canonical: ${canonical}; generated: ${summarizeGeneratedPaths(result.generatedPaths)}${removed}${config}\n`,
+  );
+}
+
+// One line stays readable however many domains a model has: the per-domain
+// graph views are folded into one `generated/graph/domains/*.svg (N)` entry.
+// The JSON form always lists every path.
+function summarizeGeneratedPaths(generatedPaths) {
+  const domainViews = generatedPaths.filter((entry) => entry.startsWith("generated/graph/domains/"));
+  const others = generatedPaths.filter((entry) => !entry.startsWith("generated/graph/domains/"));
+  return [...others, ...(domainViews.length ? [`generated/graph/domains/*.svg (${domainViews.length})`] : [])].join(
+    ", ",
   );
 }
 

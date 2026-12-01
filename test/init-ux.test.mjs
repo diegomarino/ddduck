@@ -50,7 +50,7 @@ test("init --yes infers identity from the repository and keeps source inside ddd
   assert.equal(loadDdduckConfig(root).productRoot, "ddd");
   assert.equal(existsSync(path.join(root, "ddduck.config.jsonc")), true);
   assert.equal(existsSync(path.join(root, ".ddduck")), false);
-  assert.equal(existsSync(path.join(root, "ddd", "generated", "graph", "model-graph.svg")), true);
+  assert.equal(existsSync(path.join(root, "ddd", "generated", "graph", "domain-map.svg")), true);
 });
 
 test("init --yes uses repository identity from a subdirectory and honors a configured destination", (t) => {
