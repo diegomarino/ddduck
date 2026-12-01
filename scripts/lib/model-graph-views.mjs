@@ -11,6 +11,8 @@
  * emitted, so the same model always yields byte-identical DOT.
  */
 
+import { compareText } from "./compare-text.mjs";
+
 // Pastel fill plus a darker stroke of the same hue, assigned to domains in
 // sorted-id order and cycled, so a domain keeps its color in every view.
 export const DOMAIN_PALETTE = Object.freeze([
@@ -42,8 +44,8 @@ function plural(count, singular, pluralForm = `${singular}s`) {
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
-const byId = (left, right) => left.id.localeCompare(right.id);
-const byName = (left, right) => displayName(left).localeCompare(displayName(right)) || left.id.localeCompare(right.id);
+const byId = (left, right) => compareText(left.id, right.id);
+const byName = (left, right) => compareText(displayName(left), displayName(right)) || compareText(left.id, right.id);
 
 function displayName(node) {
   return node.name ?? node.id;
@@ -103,10 +105,10 @@ export function indexModelGraph(modelGraph) {
     }))
     .sort(
       (left, right) =>
-        left.from.localeCompare(right.from) ||
-        left.to.localeCompare(right.to) ||
-        left.type.localeCompare(right.type) ||
-        String(left.id).localeCompare(String(right.id)),
+        compareText(left.from, right.from) ||
+        compareText(left.to, right.to) ||
+        compareText(left.type, right.type) ||
+        compareText(String(left.id), String(right.id)),
     );
   const concepts = (domainId) =>
     nodes.filter((node) => node.kind === "Concept" && node.ownerDomain === domainId).sort(byName);
@@ -189,7 +191,7 @@ export function domainMapDot(modelGraph, { viewHref = (slug) => `domains/${slug}
         `<FONT POINT-SIZE="9" COLOR="${MUTE}">${counts}</FONT>>];`,
     );
   }
-  for (const [key, count] of [...pairs].sort(([left], [right]) => left.localeCompare(right))) {
+  for (const [key, count] of [...pairs].sort(([left], [right]) => compareText(left, right))) {
     const [from, to] = key.split("\u0000");
     const width = (1 + Math.min(count, 6) * 0.45).toFixed(2);
     lines.push(`  ${dotString(from)} -> ${dotString(to)} [label=${dotString(String(count))}, penwidth=${width}];`);
@@ -245,7 +247,7 @@ function wrapList(names, budget = 90) {
 
 function directionSummary(counts, nodeById) {
   return [...counts]
-    .sort(([leftId, left], [rightId, right]) => right - left || leftId.localeCompare(rightId))
+    .sort(([leftId, left], [rightId, right]) => right - left || compareText(leftId, rightId))
     .map(([domainId, count]) => `${htmlText(displayName(nodeById.get(domainId)))} ${count}`)
     .join(" · ");
 }

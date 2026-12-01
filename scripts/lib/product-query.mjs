@@ -18,6 +18,7 @@ import { buildModelGraph, buildModelGraphOutputs } from "../generate-graph.mjs";
 import { shellQuote, sourceDigestFromSources, unknownModelNodeError } from "./context-pack.mjs";
 import { detectProductLayout, loadProductNodes } from "./product-layout.mjs";
 import { assertProductNotBusy, findLeftoverOperationState, staticGeneratedPaths } from "./product-operation.mjs";
+import { compareText } from "./compare-text.mjs";
 
 const impactEdgeKinds = new Set(["owns", "requires", "preserves", "establishes", "uses", "guarantees"]);
 // Only these kinds accept an `evidence` field in their schemas, so source and
@@ -355,13 +356,11 @@ function productRelativePath(root, filePath) {
 }
 
 function byId(left, right) {
-  return left.id.localeCompare(right.id);
+  return compareText(left.id, right.id);
 }
 
 function byAnchor(left, right) {
   return (
-    left.role.localeCompare(right.role) ||
-    left.path.localeCompare(right.path) ||
-    left.anchor.localeCompare(right.anchor)
+    compareText(left.role, right.role) || compareText(left.path, right.path) || compareText(left.anchor, right.anchor)
   );
 }

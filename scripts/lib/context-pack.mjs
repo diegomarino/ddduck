@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { compareText } from "./compare-text.mjs";
 
 /**
  * Quote a value for safe copy-paste into a shell. Emitted commands are copied
@@ -151,5 +152,5 @@ function summarizeNode(node, sourcePaths) {
 }
 
 function byString(left, right) {
-  return left.localeCompare(right);
+  return compareText(left, right);
 }

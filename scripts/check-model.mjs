@@ -23,6 +23,7 @@ import { detectProductLayout, loadProductNodes, nodeDirectoryKinds } from "./lib
 import { shouldIgnoreScanEntry } from "./lib/scan-ignore.mjs";
 import { defaultConfigIgnore, findRepositoryRoot, resolveConfiguredIgnores } from "./lib/ddduck-config.mjs";
 import { standaloneOptionValue } from "./lib/cli-contract.mjs";
+import { compareText } from "./lib/compare-text.mjs";
 
 const executableRuleChecks = new Set([
   "concept-owner-domain",
@@ -206,7 +207,7 @@ class ProductCheck {
         if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
         throw error;
       }
-      for (const entry of entries.toSorted((left, right) => left.name.localeCompare(right.name))) {
+      for (const entry of entries.toSorted((left, right) => compareText(left.name, right.name))) {
         if (entry.name.startsWith(".")) continue;
         const isDirectory = entry.isDirectory();
         if (!isDirectory && !/\.ya?ml$/i.test(entry.name)) continue;
