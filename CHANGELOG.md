@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.1](https://github.com/diegomarino/ddduck/compare/ddduck-v0.6.0...ddduck-v0.6.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* apply the 2026-11-30 audit fixes backlog ([#49](https://github.com/diegomarino/ddduck/issues/49)) ([4c935b2](https://github.com/diegomarino/ddduck/commit/4c935b29f230a026182ec5376102974d2efb14e4))
+* **generate:** replace the unreadable model graph SVG with a domain map and per-domain views ([#57](https://github.com/diegomarino/ddduck/issues/57)) ([a9510b6](https://github.com/diegomarino/ddduck/commit/a9510b6735285a9d04e76aa00a9e80fabc707fd9))
+* **init:** honour an ancestor config outside Git ([#56](https://github.com/diegomarino/ddduck/issues/56)) ([7352b1f](https://github.com/diegomarino/ddduck/commit/7352b1f1cfca5f38e865bb00b6565c2acdfb4eb6))
+
 ## [0.6.0](https://github.com/diegomarino/ddduck/compare/ddduck-v0.5.0...ddduck-v0.6.0) (2026-11-25)
 
 
