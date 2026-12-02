@@ -4,8 +4,9 @@
  * operation at a time per product root (.ddduck-operation.lock, reclaimable
  * only when its owner PID is dead), all edits validated in a staging copy
  * before any canonical or generated file is published, and canonical YAML
- * rewritten comment-preservingly. Also exports the canonical generatedPaths
- * list and the busy/leftover-state probes used by check and query.
+ * rewritten comment-preservingly. Also exports the generated-view list
+ * (expectedGeneratedPaths, isGeneratedPath) and the busy/leftover-state probes
+ * used by check and query.
  */
 
 import { spawnSync } from "node:child_process";
@@ -43,7 +44,8 @@ import {
 } from "./ddduck-config.mjs";
 import { shellQuote } from "./context-pack.mjs";
 import { writeModelOverview } from "../generate-docs.mjs";
-import { writeModelGraph } from "../generate-graph.mjs";
+import { buildModelGraph, writeModelGraph } from "../generate-graph.mjs";
+import { expectedGraphViewPaths, isGraphViewPath, unexpectedGraphViewPaths } from "../generate-graph-svg.mjs";
 import { detectProductLayout, loadProductSnapshot } from "./product-layout.mjs";
 import { resolveContainedOutput } from "./product-paths.mjs";
 import { initStagingPrefix, nonProductSourceEntries } from "./product-root-resolver.mjs";
@@ -51,16 +53,37 @@ import { initStagingPrefix, nonProductSourceEntries } from "./product-root-resol
 const lockRelativePath = ".ddduck-operation.lock";
 const reclaimRelativePath = ".ddduck-operation.reclaim";
 const stagingPrefix = ".ddduck-operation-stage-";
-// The canonical generated views: one list consumed by mutation results, query
-// freshness, the check gate, and the docs. The SVG is rendered by the Graphviz
-// WASM engine, which is async, so we produce it in a child process to keep this
-// runner synchronous (mirrors the check subprocess).
-export const generatedPaths = Object.freeze([
+// The generated views with a fixed path. The SVG graph views follow them, one
+// per domain plus the domain map, so their list comes from the model
+// (expectedGeneratedPaths). The SVGs are rendered by the Graphviz WASM engine,
+// which is async, so we produce them in a child process to keep this runner
+// synchronous (mirrors the check subprocess).
+export const staticGeneratedPaths = Object.freeze([
   "generated/docs/model-overview.md",
   "generated/graph/model-graph.json",
   "generated/graph/model-graph.ndjson",
-  "generated/graph/model-graph.svg",
 ]);
+
+/**
+ * Every generated view a product root should hold: the fixed views, then the
+ * SVG graph views its model calls for. Read from the canonical source, so it
+ * is right before generated/ exists.
+ * @param {string} root - Product root (or staging root) path.
+ * @returns {string[]} Product-relative, slash-separated paths in a stable order.
+ */
+export function expectedGeneratedPaths(root) {
+  return [...staticGeneratedPaths, ...expectedGraphViewPaths(buildModelGraph(root))];
+}
+
+/**
+ * Whether a product-relative path is a generated view ddduck owns (including
+ * the obsolete single-graph SVG it removes), as opposed to canonical source.
+ * @param {string} relativePath - Slash-separated, product-relative path.
+ * @returns {boolean} True for a generated view path.
+ */
+export function isGeneratedPath(relativePath) {
+  return staticGeneratedPaths.includes(relativePath) || isGraphViewPath(relativePath);
+}
 const svgGeneratorScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "generate-graph-svg.mjs");
 const excludedSourceEntries = new Set([...nonProductSourceEntries, lockRelativePath, reclaimRelativePath]);
 
@@ -103,15 +126,12 @@ export class ProductBusyError extends Error {
  * discarded, nothing published). One that fails after some targets were
  * written keeps its staging, and its error says so; the next operation
  * finishes it and reports the files in its result's `recovered` list.
- * @returns {{operation: string, root: string, affectedIds: string[], canonicalPaths: string[], generatedPaths: string[], recovered?: {stage: string, canonicalPaths: string[], generatedPaths: string[]}[]}} The published operation result.
+ * @returns {{operation: string, root: string, affectedIds: string[], canonicalPaths: string[], generatedPaths: string[], removedGeneratedPaths?: string[], recovered?: {stage: string, canonicalPaths: string[], generatedPaths: string[]}[]}} The published operation result; removedGeneratedPaths lists the graph views it deleted (a removed domain's view, the obsolete model-graph.svg).
  */
 export function runProductOperation({ root, transform, copyFile = copyFileSync }) {
   if (typeof transform !== "function") throw new TypeError("product operation requires a transform function");
   const normalizedRoot = realpathSync(path.resolve(root));
   const lockPath = resolveContainedOutput(normalizedRoot, lockRelativePath);
-  const publishGeneratedTargets = generatedPaths.map((relativePath) =>
-    resolveContainedOutput(normalizedRoot, relativePath),
-  );
   let lockAcquired = false;
   let stagingRoot;
   let publishPending = false;
@@ -150,24 +170,32 @@ export function runProductOperation({ root, transform, copyFile = copyFileSync }
     checkGeneratedDocs(stagingRoot);
     checkGeneratedGraph(stagingRoot);
 
-    const publishCanonicalTargets = canonicalPaths.map((relativePath) =>
-      resolveContainedOutput(normalizedRoot, relativePath),
-    );
+    // The staged model decides which graph views exist; a view the published
+    // root still holds but the staged model no longer calls for (a removed or
+    // renamed domain, the obsolete model-graph.svg) is published as a removal.
+    const generatedPaths = expectedGeneratedPaths(stagingRoot);
+    const removedGeneratedPaths = unexpectedGraphViewPaths(normalizedRoot, generatedPaths);
     const publication = orderParentsFirst([
-      ...canonicalPaths.map((relativePath, index) => ({
+      ...canonicalPaths.map((relativePath) => ({
         relativePath,
-        targetPath: publishCanonicalTargets[index],
+        targetPath: resolveContainedOutput(normalizedRoot, relativePath),
       })),
-      ...generatedPaths.map((relativePath, index) => ({
+      ...generatedPaths.map((relativePath) => ({
         relativePath,
-        targetPath: publishGeneratedTargets[index],
+        targetPath: resolveContainedOutput(normalizedRoot, relativePath),
+      })),
+      ...removedGeneratedPaths.map((relativePath) => ({
+        relativePath,
+        targetPath: resolveContainedOutput(normalizedRoot, relativePath),
+        remove: true,
       })),
     ]);
     preflightPublicationTargets(normalizedRoot, publication);
     writePublishJournal(stagingRoot, publication);
     publishPending = true;
-    for (const { relativePath, targetPath } of publication) {
-      publishFile(resolveContainedOutput(stagingRoot, relativePath), targetPath, copyFile);
+    for (const { relativePath, targetPath, remove } of publication) {
+      if (remove) removePublishedFile(targetPath);
+      else publishFile(resolveContainedOutput(stagingRoot, relativePath), targetPath, copyFile);
     }
     publishPending = false;
 
@@ -176,7 +204,8 @@ export function runProductOperation({ root, transform, copyFile = copyFileSync }
       root: normalizedRoot,
       affectedIds: [...plan.affectedIds],
       canonicalPaths,
-      generatedPaths: [...generatedPaths],
+      generatedPaths,
+      ...(removedGeneratedPaths.length > 0 ? { removedGeneratedPaths } : {}),
       ...(recovered.length > 0 ? { recovered } : {}),
     };
   } catch (error) {
@@ -528,8 +557,8 @@ function sweepOrphanedStaging(root, reclaimed, recovered = []) {
       const changed = rollPublishForward(root, stage);
       recovered.push({
         stage,
-        canonicalPaths: changed.filter((relativePath) => !generatedPaths.includes(relativePath)),
-        generatedPaths: changed.filter((relativePath) => generatedPaths.includes(relativePath)),
+        canonicalPaths: changed.filter((relativePath) => !isGeneratedPath(relativePath)),
+        generatedPaths: changed.filter((relativePath) => isGeneratedPath(relativePath)),
       });
     }
     rmSync(stage, { recursive: true, force: true });
@@ -929,6 +958,11 @@ function writePublishJournal(stagingRoot, publication) {
   renameSync(`${journalPath}.tmp`, journalPath);
 }
 
+// A journaled removal (after-image null): the generated view no longer exists.
+function removePublishedFile(targetPath) {
+  rmSync(targetPath, { force: true });
+}
+
 // Copy to a temporary sibling, then rename over the target: a reader or a
 // crash sees the old file or the new one, never a truncated one.
 function publishFile(sourcePath, targetPath, copyFile = copyFileSync) {
@@ -979,13 +1013,16 @@ function rollPublishForward(root, stage) {
         `${relativePath} changed after the interrupted operation (it matches neither the version before nor the version being published)`,
       );
     }
-    pending.push({ relativePath, targetPath, sourcePath });
+    pending.push({ relativePath, targetPath, sourcePath, remove: entry.after === null });
   }
   preflightPublicationTargets(
     root,
     pending.map(({ relativePath, targetPath }) => ({ relativePath, targetPath })),
   );
-  for (const { targetPath, sourcePath } of pending) publishFile(sourcePath, targetPath);
+  for (const { targetPath, sourcePath, remove } of pending) {
+    if (remove) removePublishedFile(targetPath);
+    else publishFile(sourcePath, targetPath);
+  }
   if (Number.isInteger(journal.pid)) {
     for (const entry of entries) {
       rmSync(`${resolveContainedOutput(root, normalizePublishedPath(entry.path))}.tmp-${journal.pid}`, { force: true });
@@ -1018,7 +1055,7 @@ function journaledTargetsUntouched(root, stage) {
 }
 
 function normalizePublishedPath(relativePath) {
-  if (generatedPaths.includes(relativePath)) return relativePath;
+  if (isGeneratedPath(relativePath)) return relativePath;
   try {
     return normalizeCanonicalPath(relativePath);
   } catch {

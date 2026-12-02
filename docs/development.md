@@ -31,7 +31,8 @@ to enable the hook locally.
   product, so an example README can cite its own IDs in prose.
 - `check:docs` — verifies the generated Markdown views are fresh.
 - `check:graph` — verifies the generated graph views are fresh.
-- `check:graph:svg` — verifies the generated graph SVG is fresh.
+- `check:graph:svg` — verifies the SVG graph views (domain map and domain views) are fresh and
+  that no view file is left over from a removed domain.
 - `lint` — ESLint over the repository.
 - `lint:md` — markdownlint over the repository's Markdown (audit reports and
   `docs/superpowers/` are excluded).

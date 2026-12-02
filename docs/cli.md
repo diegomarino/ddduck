@@ -182,9 +182,10 @@ ddduck init --yes
 ddduck init specs --name "Reading Room" --id model:library --yes --json
 ```
 
-`init` writes the canonical directory layout, `product.yaml`, and the four fresh generated views
+`init` writes the canonical directory layout, `product.yaml`, and the fresh generated views
 (`generated/docs/model-overview.md`, `generated/graph/model-graph.json`,
-`generated/graph/model-graph.ndjson`, and `generated/graph/model-graph.svg`). It refuses a
+`generated/graph/model-graph.ndjson`, and the domain map `generated/graph/domain-map.svg`; a new
+product has no domains, so no domain views yet). It refuses a
 non-empty destination, including an already initialized product; the refusal names where the
 destination came from (the config `productRoot` or the `ddd/` default), and interactively an
 occupied directory answer is flagged and asked again. An empty destination that is
@@ -260,9 +261,14 @@ ddduck generate [--root <product-root>] [--json]
 | `--json` | false         | Emit one JSON mutation-result object instead of the text result line. |
 
 `generate` validates canonical source before writing `generated/docs/model-overview.md`,
-`generated/graph/model-graph.json`, `generated/graph/model-graph.ndjson`, and
-`generated/graph/model-graph.svg`. A successful text
-result identifies the root, canonical paths (none for generate), and generated paths; a `recovered`
+`generated/graph/model-graph.json`, `generated/graph/model-graph.ndjson`, and the SVG graph
+views: `generated/graph/domain-map.svg` plus one `generated/graph/domains/<slug>.svg` per domain,
+where the slug is the domain ID without its `domain:` prefix. It also removes graph views the
+model no longer calls for: the view of a removed or renamed domain, and the single-graph
+`generated/graph/model-graph.svg` that earlier versions wrote. A successful text result identifies
+the root, canonical paths (none for generate), and generated paths, folding the domain views into
+one `generated/graph/domains/*.svg (N)` entry; the JSON result lists every path, and a
+`removedGeneratedPaths` field lists the views it removed. A `recovered`
 field lists files finished from an interrupted publish (see
 [Creating domains, concepts, use cases, relationships, and interfaces](#creating-domains-concepts-use-cases-relationships-and-interfaces)). It exits
 nonzero without an intended product mutation if validation or contained-output checks fail.
@@ -467,7 +473,9 @@ none. An `edge` is the same object as in `generated/graph/model-graph.json`:
 `{id, from, to, kind, label, source, relationshipType, mode}`, where `kind` is `owns`,
 `requires`, `preserves`, `establishes`, `uses`, `guarantees`, or `relationship`, and
 `relationshipType`/`mode` are null except on `relationship` edges. Each `generatedViews` entry is
-`{path, freshness}` with `freshness` `fresh` or `stale`. When the ID names a split or retired
+`{path, freshness}` with `freshness` `fresh` or `stale`: the model overview, the JSON and NDJSON
+graph, the domain map and every domain view, then any graph view file the model no longer calls
+for, reported `stale` (`ddduck generate` removes it). When the ID names a split or retired
 Guarantee and `--history` was not passed, `node`, `neighbors`, `impact`, and `anchors` return
 `result: {lifecycleRedirect: {id, status, lifecycleDecision, successors}}` instead.
 `diagnostics` is reserved for non-fatal findings and is currently always empty.

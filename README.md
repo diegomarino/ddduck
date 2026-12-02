@@ -11,12 +11,19 @@ Then use [the model guide](docs/model.md), [the model reference](docs/model-refe
 
 ## Model graph
 
-Every product renders to a verified graph of its model — the ownership spine
-(Model → Domain → members), reference edges, and a legend decoding shapes and
-line styles. `ddduck generate` produces it as a deterministic SVG. This
-framework's own model:
+Every product renders to deterministic, verified SVG views of its model. The
+domain map draws one box per domain and one arrow per direction between two
+domains, counting the relationships it groups. Each domain also gets its own
+view: its concepts, the concepts of other domains they relate to, and every
+relationship either way. `ddduck generate` writes them, and `ddduck check`
+fails when one is stale. This framework's own domain map:
 
-![ddduck model graph: the framework's Model, its Domains and owned Concepts, and typed relationships, with a legend](https://raw.githubusercontent.com/diegomarino/ddduck/main/docs/ddd/generated/graph/model-graph.svg)
+![ddduck domain map: the framework's Domains, their concept and guarantee counts, and the relationships between them](https://raw.githubusercontent.com/diegomarino/ddduck/main/docs/ddd/generated/graph/domain-map.svg)
+
+Each domain view is in
+[`docs/ddd/generated/graph/domains/`](docs/ddd/generated/graph/domains/), for
+example the
+[Metamodel view](https://raw.githubusercontent.com/diegomarino/ddduck/main/docs/ddd/generated/graph/domains/metamodel.svg).
 
 [Explore the model atlas](https://diegomarino.github.io/ddduck/) for a grouped
 complete view, Model/sublevel diagrams and individual Domain views with the

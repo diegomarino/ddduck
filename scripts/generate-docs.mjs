@@ -17,6 +17,7 @@ import { detectProductLayout, loadProductNodes } from "./lib/product-layout.mjs"
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
 import { standaloneOptionValue } from "./lib/cli-contract.mjs";
+import { compareText } from "./lib/compare-text.mjs";
 
 const outputPath = path.join("generated", "docs", "model-overview.md");
 
@@ -204,7 +205,7 @@ function findModelId(graph) {
 }
 
 function byId(left, right) {
-  return left.id.localeCompare(right.id);
+  return compareText(left.id, right.id);
 }
 
 function asArray(value) {

@@ -16,6 +16,7 @@ import { detectProductLayout, loadProductNodes } from "./lib/product-layout.mjs"
 import { resolveContainedOutput } from "./lib/product-paths.mjs";
 import { resolveProductRoot } from "./lib/product-root-resolver.mjs";
 import { standaloneOptionValue } from "./lib/cli-contract.mjs";
+import { compareText } from "./lib/compare-text.mjs";
 
 export const jsonOutputPath = path.join("generated", "graph", "model-graph.json");
 export const ndjsonOutputPath = path.join("generated", "graph", "model-graph.ndjson");
@@ -248,7 +249,7 @@ function requireField(node, field) {
 }
 
 function byId(left, right) {
-  return left.id.localeCompare(right.id);
+  return compareText(left.id, right.id);
 }
 
 function asArray(value) {

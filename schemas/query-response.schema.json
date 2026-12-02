@@ -540,7 +540,7 @@
       }
     },
     "generatedViews": {
-      "description": "Freshness of each of the four generated views against the current canonical source.",
+      "description": "Freshness of each generated view against the current canonical source: the model overview, the JSON and NDJSON graph, the domain map, one SVG view per domain, then any graph view file the model no longer calls for (a removed domain's view, the obsolete model-graph.svg), reported stale.",
       "type": "array",
       "items": {
         "type": "object",
@@ -548,11 +548,17 @@
         "required": ["path", "freshness"],
         "properties": {
           "path": {
-            "enum": [
-              "generated/docs/model-overview.md",
-              "generated/graph/model-graph.json",
-              "generated/graph/model-graph.ndjson",
-              "generated/graph/model-graph.svg"
+            "anyOf": [
+              {
+                "enum": [
+                  "generated/docs/model-overview.md",
+                  "generated/graph/model-graph.json",
+                  "generated/graph/model-graph.ndjson",
+                  "generated/graph/domain-map.svg",
+                  "generated/graph/model-graph.svg"
+                ]
+              },
+              { "type": "string", "pattern": "^generated/graph/domains/[a-z0-9][a-z0-9-]*\\.svg$" }
             ]
           },
           "freshness": {

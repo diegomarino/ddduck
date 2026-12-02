@@ -1,190 +1,251 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { compareText } from "../scripts/lib/compare-text.mjs";
 import {
-  buildModelGraphSvg,
-  engineSupportsClusters,
-  graphToDot,
-  LAYOUT_ENGINES,
+  DOMAIN_PALETTE,
+  domainMapDot,
+  domainSlugs,
+  domainViewDot,
+  graphViewPaths,
+  modelGraphViewDots,
+} from "../scripts/lib/model-graph-views.mjs";
+import {
+  buildGraphViewSvgs,
+  domainMapPath,
+  expectedGraphViewPaths,
+  isGraphViewPath,
   renderDotToSvg,
-  svgOutputPath,
-  svgOutputPathFor,
-  writeModelGraphSvg,
+  unexpectedGraphViewPaths,
+  writeGraphViews,
 } from "../scripts/generate-graph-svg.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const remindersRoot = path.join(here, "..", "examples", "reminders", "ddd");
 const remindersGraph = JSON.parse(
-  readFileSync(path.join(here, "..", "examples", "reminders", "ddd", "generated", "graph", "model-graph.json"), "utf8"),
+  readFileSync(path.join(remindersRoot, "generated", "graph", "model-graph.json"), "utf8"),
 );
 
-test("graphToDot emits a directed graph", () => {
-  const dot = graphToDot(remindersGraph);
-  assert.match(dot, /^digraph /);
-  assert.ok(dot.trimEnd().endsWith("}"));
+// Two domains with concept-level relationships both ways plus one internal one,
+// two isolated concepts, guarantees, and a use case that must not be drawn.
+const shopGraph = {
+  modelId: "model:shop",
+  modelName: "Shop",
+  nodes: [
+    { id: "model:shop", kind: "Model", name: "Shop" },
+    { id: "domain:sales", kind: "Domain", name: "Sales", purpose: "Sell things." },
+    { id: "domain:catalog", kind: "Domain", name: "Catalog" },
+    { id: "concept:order", kind: "Concept", name: "Order", ownerDomain: "domain:sales" },
+    { id: "concept:line", kind: "Concept", name: "Line", ownerDomain: "domain:sales" },
+    { id: "concept:coupon", kind: "Concept", name: "Coupon", ownerDomain: "domain:sales" },
+    { id: "concept:product", kind: "Concept", name: "Product", ownerDomain: "domain:catalog" },
+    { id: "concept:brand", kind: "Concept", name: "Brand", ownerDomain: "domain:catalog" },
+    { id: "SALES-INV-01", kind: "Guarantee", ownerDomain: "domain:sales" },
+    { id: "SALES-INV-02", kind: "Guarantee", ownerDomain: "domain:sales" },
+    { id: "use-case:checkout", kind: "UseCase", name: "Checkout" },
+  ],
+  edges: [
+    { from: "model:shop", to: "domain:sales", kind: "owns" },
+    { from: "concept:order", to: "concept:line", kind: "relationship", relationshipType: "has" },
+    { from: "concept:line", to: "concept:product", kind: "relationship", relationshipType: "refers-to" },
+    { from: "concept:order", to: "concept:product", kind: "relationship", relationshipType: "lists" },
+    { from: "concept:product", to: "concept:order", kind: "relationship", relationshipType: "appears-in" },
+    { from: "use-case:checkout", to: "SALES-INV-01", kind: "establishes" },
+  ],
+};
+
+test("graphViewPaths lists the domain map then one view per domain, by domain id", () => {
+  assert.deepEqual(graphViewPaths(shopGraph), ["domain-map.svg", "domains/catalog.svg", "domains/sales.svg"]);
+  assert.deepEqual(
+    modelGraphViewDots(shopGraph).map((view) => view.path),
+    graphViewPaths(shopGraph),
+  );
+  assert.deepEqual(expectedGraphViewPaths(shopGraph), [
+    "generated/graph/domain-map.svg",
+    "generated/graph/domains/catalog.svg",
+    "generated/graph/domains/sales.svg",
+  ]);
 });
 
-test("graphToDot renders every node as a quoted, styled statement", () => {
-  const dot = graphToDot(remindersGraph);
-  for (const node of remindersGraph.nodes) {
-    assert.ok(dot.includes(`"${node.id}" [`), `missing node statement for ${node.id}`);
+test("domainSlugs strips the domain prefix and keeps colliding slugs distinct", () => {
+  const slugs = domainSlugs([{ id: "domain:Order_Flow" }, { id: "domain:order-flow" }, { id: "domain:order--flow" }]);
+  assert.deepEqual([...slugs.values()], ["order-flow", "order-flow-2", "order-flow-3"]);
+});
+
+test("the domain map draws one box per domain and one counted arrow per direction", () => {
+  const dot = domainMapDot(shopGraph);
+  assert.match(dot, /^digraph "Shop" \{/);
+  assert.match(dot, /"domain:sales" \[shape=box/);
+  assert.match(dot, /"domain:catalog" \[shape=box/);
+  // Sales → Catalog groups two relationships (refers-to, lists); Catalog → Sales one.
+  assert.match(dot, /"domain:sales" -> "domain:catalog" \[label="2"/);
+  assert.match(dot, /"domain:catalog" -> "domain:sales" \[label="1"/);
+  // The internal relationship (Order has Line) is counted in the box, not drawn.
+  assert.match(dot, /3 concepts · 2 guarantees<BR\/>[^>]*>?1 internal relationship/);
+  // Boxes link to their domain view; nothing else from the model is drawn.
+  assert.match(dot, /href="domains\/sales.svg"/);
+  assert.doesNotMatch(dot, /use-case:checkout|SALES-INV-01|model:shop/);
+});
+
+test("a domain view draws its related concepts, the other domain's dashed, and every touching relationship", () => {
+  const dot = domainViewDot(shopGraph, "domain:sales");
+  const [sales, catalog] = [DOMAIN_PALETTE[1], DOMAIN_PALETTE[0]]; // sorted ids: catalog, sales
+  assert.match(dot, new RegExp(`"concept:order" \\[[^\\]]*style="rounded,filled", fillcolor="${sales.fill}"`));
+  assert.match(
+    dot,
+    new RegExp(`"concept:product" \\[[^\\]]*style="rounded,filled,dashed", fillcolor="${catalog.fill}"`),
+  );
+  for (const type of ["has", "refers-to", "lists", "appears-in"]) assert.match(dot, new RegExp(`label="${type}"`));
+  // The header matches the domain map's numbers and names the isolated concept.
+  assert.match(dot, /3 concepts · 4 relationships · 2 guarantees \(see model-overview.md\)/);
+  assert.match(dot, /Outgoing: Catalog 2 — Incoming: Catalog 1/);
+  assert.match(dot, /Concepts without relationships: Coupon/);
+  assert.doesNotMatch(dot, /"concept:coupon" \[/);
+  // The legend lists this domain, then the related domains, once each.
+  assert.match(dot, /THIS DOMAIN.*Sales.*RELATED DOMAINS.*Catalog.*ARROWS/);
+  assert.doesNotMatch(dot, /other domain/);
+});
+
+test("a domain view gives its most-related concept a heavier border, and nobody when all tie", () => {
+  const dot = domainViewDot(shopGraph, "domain:sales");
+  assert.match(dot, /"concept:order" \[[^\]]*penwidth=2.8/); // 3 relationships
+  assert.match(dot, /"concept:line" \[[^\]]*penwidth=1.4/); // 2 relationships
+
+  const tied = {
+    nodes: [
+      { id: "domain:a", kind: "Domain", name: "A" },
+      { id: "concept:x", kind: "Concept", name: "X", ownerDomain: "domain:a" },
+      { id: "concept:y", kind: "Concept", name: "Y", ownerDomain: "domain:a" },
+    ],
+    edges: [{ from: "concept:x", to: "concept:y", kind: "relationship", relationshipType: "pairs" }],
+  };
+  assert.doesNotMatch(domainViewDot(tied, "domain:a"), /penwidth=2.8/);
+});
+
+test("a domain related only at domain level lists its concepts without calling them unrelated", () => {
+  const graph = {
+    nodes: [
+      { id: "domain:docs", kind: "Domain", name: "Docs" },
+      { id: "domain:model", kind: "Domain", name: "Model" },
+      { id: "concept:page", kind: "Concept", name: "Page", ownerDomain: "domain:docs" },
+    ],
+    edges: [{ from: "domain:docs", to: "domain:model", kind: "relationship", relationshipType: "reads" }],
+  };
+  const dot = domainViewDot(graph, "domain:docs");
+  assert.match(dot, /Concepts: Page/);
+  assert.doesNotMatch(dot, /without relationships/);
+  assert.match(dot, /"domain:model" \[label=<Model <FONT POINT-SIZE="8">\(domain\)<\/FONT>>/);
+  assert.match(domainMapDot(graph), /"domain:docs" -> "domain:model" \[label="1"/);
+});
+
+test("views escape names as HTML and DOT text", () => {
+  const graph = {
+    modelName: 'Q&A "shop"',
+    nodes: [
+      { id: "domain:a", kind: "Domain", name: "A <b>" },
+      { id: "concept:x", kind: "Concept", name: 'X & "Y"', ownerDomain: "domain:a" },
+    ],
+    edges: [],
+  };
+  assert.match(domainMapDot(graph), /^digraph "Q&A \\"shop\\""/);
+  assert.match(domainMapDot(graph), /A &lt;b&gt;/);
+  assert.match(domainViewDot(graph, "domain:a"), /Concepts without relationships: X &amp; &quot;Y&quot;/);
+});
+
+test("a model without domains still renders a domain map and no domain views", async () => {
+  const graph = { modelName: "Empty", nodes: [{ id: "model:e", kind: "Model", name: "Empty" }], edges: [] };
+  assert.deepEqual(graphViewPaths(graph), ["domain-map.svg"]);
+  assert.match(domainMapDot(graph), /this model has no domains yet/);
+  assert.match(await renderDotToSvg(domainMapDot(graph)), /<svg /);
+});
+
+test("every view renders to a deterministic SVG", async () => {
+  const first = await buildGraphViewSvgs(remindersGraph);
+  const second = await buildGraphViewSvgs(remindersGraph);
+  assert.deepEqual([...first.keys()], expectedGraphViewPaths(remindersGraph));
+  for (const [viewPath, svg] of first) {
+    assert.match(svg, /^<\?xml[\s\S]*<svg /, `${viewPath} is not an SVG document`);
+    assert.equal(second.get(viewPath), svg, `${viewPath} differs between renders`);
   }
-  // Kind-specific shape wiring is present.
-  assert.match(dot, /shape="doublecircle"/); // Model
-  assert.match(dot, /shape="hexagon"/); // Guarantee
 });
 
-test("graphToDot renders every edge with its label", () => {
-  const dot = graphToDot(remindersGraph);
-  const establishes = remindersGraph.edges.find((edge) => edge.kind === "establishes");
-  assert.ok(establishes, "fixture should contain an establishes edge");
-  assert.ok(dot.includes(`"${establishes.from}" -> "${establishes.to}"`), "missing establishes edge");
-  assert.match(dot, /label="establishes"/);
+test("isGraphViewPath recognizes the map, domain views and the obsolete single graph only", () => {
+  assert.equal(isGraphViewPath(domainMapPath), true);
+  assert.equal(isGraphViewPath("generated/graph/domains/members.svg"), true);
+  assert.equal(isGraphViewPath("generated/graph/model-graph.svg"), true);
+  assert.equal(isGraphViewPath("generated/graph/domains/nested/members.svg"), false);
+  assert.equal(isGraphViewPath("generated/graph/domains/members.png"), false);
+  assert.equal(isGraphViewPath("generated/graph/model-graph.json"), false);
 });
 
-test("graphToDot wraps each domain and its owned nodes in a cluster", () => {
-  const graph = {
-    nodes: [
-      { id: "model:m", kind: "Model", name: "M" },
-      { id: "domain:members", kind: "Domain", name: "Members" },
-      { id: "concept:member", kind: "Concept", name: "Member", ownerDomain: "domain:members" },
-    ],
-    edges: [],
-  };
-  const dot = graphToDot(graph);
-  assert.match(dot, /subgraph cluster_domain_members \{/);
-  assert.match(dot, /label="Members";/);
-  // The owned concept lives inside the cluster; the Model stays top level.
-  assert.ok(dot.includes('"concept:member" ['), "concept should still be rendered");
-  const clusterStart = dot.indexOf("subgraph cluster_domain_members");
-  assert.ok(dot.indexOf('"concept:member" [') > clusterStart, "concept should be emitted after the cluster opens");
-  assert.ok(dot.indexOf('"model:m" [') < clusterStart, "model should be emitted before any cluster (top level)");
-});
-
-test("graphToDot keeps domains whose ids sanitize alike in distinct clusters", () => {
-  // Sanitizing maps both ids to cluster_domain_a_b; DOT would merge them into one box.
-  const graph = {
-    nodes: [
-      { id: "domain:a-b", kind: "Domain", name: "A dash B" },
-      { id: "domain:a--b", kind: "Domain", name: "A dash dash B" },
-      { id: "concept:x", kind: "Concept", name: "X", ownerDomain: "domain:a-b" },
-      { id: "concept:y", kind: "Concept", name: "Y", ownerDomain: "domain:a--b" },
-    ],
-    edges: [],
-  };
-  const names = [...graphToDot(graph).matchAll(/subgraph (cluster_\w+) \{/g)].map((match) => match[1]);
-  assert.equal(new Set(names).size, names.length, `cluster names must be distinct: ${names.join(", ")}`);
-  assert.ok(names.includes("cluster_domain_a_b") && names.includes("cluster_domain_a_b_2"));
-});
-
-test("graphToDot omits clusters when clusters:false (flat graph)", () => {
-  const graph = {
-    nodes: [{ id: "domain:members", kind: "Domain", name: "Members" }],
-    edges: [],
-  };
-  assert.match(graphToDot(graph, { clusters: true }), /subgraph cluster_/);
-  const flat = graphToDot(graph, { clusters: false });
-  assert.doesNotMatch(flat, /subgraph cluster_/);
-  assert.ok(flat.includes('"domain:members" ['), "the domain node is still rendered flat");
-});
-
-test("graphToDot includes a legend by default when clustered, omits it when legend:false", () => {
-  const graph = { nodes: [{ id: "domain:m", kind: "Domain", name: "M" }], edges: [] };
-  const dot = graphToDot(graph);
-  assert.match(dot, /subgraph cluster_legend \{/);
-  assert.ok(dot.includes('"legend:Guarantee" ['), "legend should carry a swatch per node kind");
-  assert.doesNotMatch(graphToDot(graph, { legend: false }), /cluster_legend/);
-});
-
-test("the canonical SVG path is model-graph.svg and it renders with a legend", async () => {
-  assert.equal(svgOutputPath, path.join("generated", "graph", "model-graph.svg"));
-  const svg = await buildModelGraphSvg(remindersGraph);
-  assert.match(svg, /<svg/);
-  assert.ok(svg.includes("Legend"), "canonical diagram should embed the legend");
-});
-
-test("only dot and fdp are cluster-aware engines", () => {
-  assert.equal(engineSupportsClusters("dot"), true);
-  assert.equal(engineSupportsClusters("fdp"), true);
-  for (const engine of ["neato", "sfdp", "twopi", "circo"]) {
-    assert.equal(engineSupportsClusters(engine), false, `${engine} must not emit clusters`);
-  }
-});
-
-test("graphToDot routes relationship edges through their Relationship node", () => {
-  const graph = {
-    nodes: [
-      { id: "concept:a", kind: "Concept", name: "A" },
-      { id: "concept:b", kind: "Concept", name: "B" },
-      { id: "rel:a-b", kind: "Relationship", name: "A relates to B" },
-    ],
-    edges: [
-      {
-        id: "rel:a-b",
-        from: "concept:a",
-        to: "concept:b",
-        kind: "relationship",
-        label: "relates-to",
-        source: "rel:a-b",
-      },
-    ],
-  };
-  const dot = graphToDot(graph);
-  // Routed as from -> rel and rel -> to, not a direct concept -> concept line.
-  assert.ok(dot.includes('"concept:a" -> "rel:a-b"'), "missing from->rel segment");
-  assert.ok(dot.includes('"rel:a-b" -> "concept:b"'), "missing rel->to segment");
-  assert.ok(!dot.includes('"concept:a" -> "concept:b"'), "should not draw a direct edge");
-});
-
-test("graphToDot escapes quotes in labels", () => {
-  const graph = {
-    nodes: [{ id: "concept:x", kind: "Concept", name: 'A "quoted" name', purpose: "p" }],
-    edges: [],
-  };
-  const dot = graphToDot(graph);
-  assert.ok(dot.includes('\\"quoted\\"'), "quotes in labels must be escaped");
-});
-
-test("renderDotToSvg produces an SVG document", async () => {
-  const svg = await renderDotToSvg(graphToDot(remindersGraph));
-  assert.match(svg, /<svg/);
-  assert.ok(svg.includes("Member"), "node names should appear in the SVG");
-});
-
-test("svgOutputPathFor keeps experimental layout variants outside generated/", () => {
-  assert.equal(svgOutputPathFor("twopi"), path.join(".ddduck", "graph-layouts", "model-graph.twopi.svg"));
-});
-
-test("writing a layout variant leaves only the canonical views inside generated/", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "ddduck-svg-variant-"));
+test("writeGraphViews writes every view and removes the stale ones, leaving other files alone", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ddduck-graph-views-"));
   try {
-    cpSync(path.join(here, "..", "examples", "reminders", "ddd"), root, { recursive: true });
+    cpSync(remindersRoot, root, { recursive: true });
+    const domains = path.join(root, "generated", "graph", "domains");
+    mkdirSync(domains, { recursive: true });
+    writeFileSync(path.join(root, "generated", "graph", "model-graph.svg"), "<svg>old</svg>\n");
+    writeFileSync(path.join(domains, "gone.svg"), "<svg>gone</svg>\n");
+    writeFileSync(path.join(domains, "notes.md"), "kept\n");
 
-    const writtenPath = await writeModelGraphSvg(root, "twopi");
-
-    assert.equal(writtenPath, path.join(".ddduck", "graph-layouts", "model-graph.twopi.svg"));
-    assert.match(readFileSync(path.join(root, writtenPath), "utf8"), /<svg/);
-    assert.deepEqual(readdirSync(path.join(root, "generated", "graph")).sort(), [
-      "model-graph.json",
-      "model-graph.ndjson",
-      "model-graph.svg",
+    assert.deepEqual(unexpectedGraphViewPaths(root, expectedGraphViewPaths(remindersGraph)), [
+      "generated/graph/domains/gone.svg",
+      "generated/graph/model-graph.svg",
     ]);
+    const { written, removed } = await writeGraphViews(root);
+    assert.deepEqual(written, expectedGraphViewPaths(remindersGraph));
+    assert.deepEqual(removed, ["generated/graph/domains/gone.svg", "generated/graph/model-graph.svg"]);
+    for (const relativePath of written) assert.ok(existsSync(path.join(root, relativePath)), relativePath);
+    assert.equal(existsSync(path.join(domains, "gone.svg")), false);
+    assert.equal(existsSync(path.join(root, "generated", "graph", "model-graph.svg")), false);
+    assert.equal(readFileSync(path.join(domains, "notes.md"), "utf8"), "kept\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("renderDotToSvg rejects an unknown layout engine", async () => {
-  await assert.rejects(() => renderDotToSvg("digraph {}", "nope"), /unknown layout engine/);
+test("ordering is locale independent, so generated bytes match on every machine", () => {
+  // Without a pinned locale, Swedish puts Zebra first and Czech sorts "ch"
+  // after "h"; the pinned English collation answers the same everywhere.
+  assert.deepEqual(["Zebra", "Äpple", "Ångström"].sort(compareText), ["Ångström", "Äpple", "Zebra"]);
+  assert.deepEqual(["concept:house", "concept:chat"].sort(compareText), ["concept:chat", "concept:house"]);
+  const graph = {
+    nodes: [
+      { id: "domain:a", kind: "Domain", name: "A" },
+      { id: "concept:z", kind: "Concept", name: "Zebra", ownerDomain: "domain:a" },
+      { id: "concept:o", kind: "Concept", name: "Ångström", ownerDomain: "domain:a" },
+      { id: "concept:p", kind: "Concept", name: "Äpple", ownerDomain: "domain:a" },
+    ],
+    edges: [],
+  };
+  assert.match(domainViewDot(graph, "domain:a"), /Concepts without relationships: Ångström, Äpple, Zebra/);
 });
 
-test("every declared layout engine renders an SVG", async () => {
-  const dot = graphToDot(remindersGraph);
-  for (const engine of LAYOUT_ENGINES) {
-    const svg = await renderDotToSvg(dot, engine);
-    assert.match(svg, /<svg/, `${engine} should produce an SVG`);
-  }
+test("the generated views do not change with the machine's locale", () => {
+  const render = (locale) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { readFileSync } from "node:fs";
+         import { modelGraphViewDots } from ${JSON.stringify(path.join(here, "..", "scripts", "lib", "model-graph-views.mjs"))};
+         const graph = JSON.parse(readFileSync(${JSON.stringify(path.join(remindersRoot, "generated", "graph", "model-graph.json"))}, "utf8"));
+         graph.nodes.push(
+           { id: "concept:chat", kind: "Concept", name: "Chat", ownerDomain: "domain:members" },
+           { id: "concept:house", kind: "Concept", name: "Ångström", ownerDomain: "domain:members" },
+         );
+         process.stdout.write(JSON.stringify(modelGraphViewDots(graph)));`,
+      ],
+      { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } },
+    );
+  const [english, swedish, czech] = ["en_US.UTF-8", "sv_SE.UTF-8", "cs_CZ.UTF-8"].map(render);
+  assert.equal(english.status, 0, english.stderr);
+  assert.equal(swedish.stdout, english.stdout);
+  assert.equal(czech.stdout, english.stdout);
 });

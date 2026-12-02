@@ -15,6 +15,7 @@ import { parseDocument } from "yaml";
 import { validateProduct } from "../check-model.mjs";
 import { findDdduckConfigFile, findRepositoryRoot, loadDdduckConfig } from "./ddduck-config.mjs";
 import { shouldIgnoreScanEntry } from "./scan-ignore.mjs";
+import { compareText } from "./compare-text.mjs";
 
 export { findRepositoryRoot, loadDdduckConfig } from "./ddduck-config.mjs";
 
@@ -156,7 +157,7 @@ function discoverProductRoots(repositoryRoot) {
     },
     true,
   );
-  return roots.sort((left, right) => left.root.localeCompare(right.root));
+  return roots.sort((left, right) => compareText(left.root, right.root));
 }
 
 // The scan-ignore predicate skips dot-entries, node_modules, generated output,
@@ -174,7 +175,7 @@ function visitDirectory(directory, visitor, isRoot = false) {
     return;
   if (visitor(directory) === false) return;
   for (const entry of readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
-    left.name.localeCompare(right.name),
+    compareText(left.name, right.name),
   )) {
     if (entry.isDirectory() && !entry.isSymbolicLink()) visitDirectory(path.join(directory, entry.name), visitor);
   }

@@ -138,7 +138,9 @@ flowchart LR
 ```
 
 Publication order is `product.yaml`, then Domain files, then the other model files, then the
-generated views. A publish that fails part-way keeps its journaled staging directory, while the
+generated views. The staged model decides which SVG graph views exist, so a view the product
+still holds but the staged model no longer calls for (a removed domain's view) is journaled and
+published as a removal, after the writes. A publish that fails part-way keeps its journaled staging directory, while the
 lock is still released, so the next mutation can finish it.
 
 `init` does not use this runner, because there is no product to lock yet. It builds the new root

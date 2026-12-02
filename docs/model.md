@@ -20,13 +20,37 @@ docs/ddd/
     docs/model-overview.md
     graph/model-graph.json
     graph/model-graph.ndjson
-    graph/model-graph.svg
+    graph/domain-map.svg
+    graph/domains/<domain-slug>.svg
 ```
 
 `product.yaml` and `model/**/*.yaml` are canonical. `generated/` is derived output and
 must be regenerated through `ddduck generate` rather than edited directly.
 The repository config file (for example `ddduck.config.jsonc`) may point commands at the selected
 root, but it and `.ddduck/` are tool metadata, not product source.
+
+## Graph views
+
+Each SVG view answers one question and draws only what answers it. Guarantees, use cases, and
+ownership edges are listed in `model-overview.md` and kept in the JSON/NDJSON graph instead.
+
+- `domain-map.svg` shows which domains exist and how they depend on each other: one box per
+  domain, with its concept, guarantee, and internal-relationship counts, and one arrow per
+  direction between two domains. The arrow's number is how many relationships it groups. Each box
+  links to its domain view when the SVG is opened directly.
+- `domains/<domain-slug>.svg` shows what one domain contains and what it relates to: its concepts
+  that take part in a relationship, drawn solid in the domain's color, and the concepts of other
+  domains they relate to, drawn dashed in their own domain's color with that domain named under
+  them. Every relationship touching the domain is drawn, in either direction, labelled with its
+  type. The domain's most-related concept gets a heavier border; when every concept ties, none
+  does. The header counts concepts, relationships, and guarantees. It sums the relationships per
+  neighbouring domain (`Outgoing` / `Incoming`, the same numbers as the domain map), and it lists
+  the concepts without relationships. When the domain relates to others only as a whole, through
+  domain-level relationships, they are listed simply as `Concepts`. The legend shows this domain,
+  then the related domains drawn.
+
+Each domain keeps one pastel color in every view. Colors are assigned in sorted domain-ID order
+from a fixed palette of eight, which repeats after the eighth domain.
 
 ## Nodes
 
